@@ -3,15 +3,29 @@ import { mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import Database, { type Database as BetterSqliteDatabase } from 'better-sqlite3'
 import type {
+  EmbeddingProviderKindV1,
+  EmbeddingStatusV1,
   LocalKnowledgeChunkV1,
   LocalKnowledgeDocV1,
   LocalKnowledgeFormatV1,
   LocalKnowledgeLayerV1,
   LocalKnowledgeSearchHitV1,
   LocalKnowledgeStatsV1,
+  OrgKnowledgePackRecordV1,
   StandardAuthorityTierV1
 } from '../contracts/knowledge-library.js'
 import { AUTHORITY_TIER_RANK } from './authority-resolver.js'
+import {
+  BUILTIN_SEMANTIC_DIMS,
+  BUILTIN_SEMANTIC_MODEL_ID,
+  BUILTIN_SEMANTIC_PROVIDER_ID,
+  HYBRID_RRF_K,
+  computeBuiltinSemanticEmbedding,
+  cosineSimilarityNormalized,
+  deserializeFloat32Vector,
+  fuseReciprocalRank,
+  serializeFloat32Vector
+} from './embedding-engine.js'
 
 const CJK_RUN_PATTERN = /[\u3400-\u9fff\uf900-\ufaff]+/g
 const ASCII_TOKEN_PATTERN = /[a-z0-9]+(?:[./_-][a-z0-9]+)*/gi
@@ -132,6 +146,7 @@ export interface UpsertLocalDocInput {
   sha256: string
   layer: LocalKnowledgeLayerV1
   projectId?: string
+  packId?: string
   title: string
   sourcePath: string
   format: LocalKnowledgeFormatV1
@@ -155,7 +170,9 @@ export interface UpsertLocalChunkInput {
 export interface ListLocalDocsFilter {
   layer?: LocalKnowledgeLayerV1 | 'all'
   projectId?: string
+  packId?: string
   includePersonalWithProject?: boolean
+  includeDisabledOrgPacks?: boolean
   authorityTier?: StandardAuthorityTierV1
 }
 
@@ -163,8 +180,37 @@ export interface SearchLocalKnowledgeInput {
   query: string
   layer?: LocalKnowledgeLayerV1 | 'all'
   projectId?: string
+  packId?: string
   authorityTier?: StandardAuthorityTierV1
   limit?: number
+  /** Optional external query vector (e.g., from ONNX or OpenAI-compatible provider). */
+  queryVector?: Float32Array
+  vectorProviderId?: EmbeddingProviderKindV1
+  vectorModelId?: string
+  /** Disable semantic vector fusion (FTS5 BM25 only). */
+  ftsOnly?: boolean
+}
+
+export interface UpsertOrgPackInput {
+  packId: string
+  name: string
+  version: string
+  organization?: string
+  description?: string
+  defaultAuthorityTier: StandardAuthorityTierV1
+  regionTag?: string
+  enabled?: boolean
+  archiveSha256: string
+  sourcePath: string
+  nowIso?: string
+}
+
+export interface ChunkVectorWriteInput {
+  chunkId: string
+  docId: string
+  providerId: EmbeddingProviderKindV1
+  modelId: string
+  vector: Float32Array
 }
 
 export interface UpdateLocalDocMetaPatch {
@@ -191,6 +237,7 @@ interface DocRow {
   sha256: string
   layer: LocalKnowledgeLayerV1
   project_scope: string
+  pack_id: string
   title: string
   source_path: string
   format: LocalKnowledgeFormatV1
@@ -203,6 +250,51 @@ interface DocRow {
   indexed_at: string
   updated_at: string
   warnings_json: string
+}
+
+interface OrgPackRow {
+  pack_id: string
+  name: string
+  version: string
+  organization: string
+  description: string
+  default_authority_tier: StandardAuthorityTierV1
+  region_tag: string | null
+  enabled: number
+  archive_sha256: string
+  source_path: string
+  doc_count: number
+  chunk_count: number
+  installed_at: string
+  updated_at: string
+}
+
+interface VectorCandidateRow extends DocRow {
+  chunk_id: string
+  page_number: number | null
+  heading_path_json: string
+  content: string
+  dims: number
+  vector_blob: Buffer
+}
+
+function rowToOrgPack(row: OrgPackRow): OrgKnowledgePackRecordV1 {
+  return {
+    packId: row.pack_id,
+    name: row.name,
+    version: row.version,
+    organization: row.organization,
+    description: row.description,
+    defaultAuthorityTier: row.default_authority_tier,
+    ...(row.region_tag ? { regionTag: row.region_tag } : {}),
+    enabled: row.enabled === 1,
+    archiveSha256: row.archive_sha256,
+    sourcePath: row.source_path,
+    docCount: row.doc_count,
+    chunkCount: row.chunk_count,
+    installedAt: row.installed_at,
+    updatedAt: row.updated_at
+  }
 }
 
 interface ChunkRow {
@@ -234,6 +326,7 @@ function rowToDoc(row: DocRow): LocalKnowledgeDocV1 {
     sha256: row.sha256,
     layer: row.layer,
     ...(row.project_scope ? { projectId: row.project_scope } : {}),
+    ...(row.pack_id ? { packId: row.pack_id } : {}),
     title: row.title,
     sourcePath: row.source_path,
     format: row.format,
@@ -271,6 +364,11 @@ function normalizeProjectScope(layer: LocalKnowledgeLayerV1, projectId?: string 
   return projectId?.trim() ?? ''
 }
 
+function normalizePackId(layer: LocalKnowledgeLayerV1, packId?: string | null): string {
+  if (layer !== 'org_pack') return ''
+  return packId?.trim() ?? ''
+}
+
 export class LocalKnowledgeStore {
   private readonly db: BetterSqliteDatabase
   readonly sqlitePath: string
@@ -286,12 +384,60 @@ export class LocalKnowledgeStore {
   }
 
   private migrate(): void {
+    const existingDocsTable = this.db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'kb_documents'")
+      .get() as { sql?: string } | undefined
+
+    if (existingDocsTable?.sql && (!existingDocsTable.sql.includes('org_pack') || !existingDocsTable.sql.includes('pack_id'))) {
+      // Lossless in-place migration from v0.7.4 schema to v0.7.5+ (org_pack + pack_id)
+      this.db.pragma('foreign_keys = OFF')
+      const migrateDocs = this.db.transaction(() => {
+        this.db.exec(`
+          CREATE TABLE kb_documents_v2 (
+            id TEXT PRIMARY KEY,
+            sha256 TEXT NOT NULL,
+            layer TEXT NOT NULL CHECK(layer IN ('local_personal', 'local_project', 'org_pack')),
+            project_scope TEXT NOT NULL DEFAULT '',
+            pack_id TEXT NOT NULL DEFAULT '',
+            title TEXT NOT NULL,
+            source_path TEXT NOT NULL,
+            format TEXT NOT NULL CHECK(format IN ('pdf', 'md', 'txt', 'docx')),
+            authority_tier TEXT NOT NULL CHECK(authority_tier IN ('district', 'municipal', 'provincial', 'national', 'internal')),
+            standard_code TEXT,
+            region_tag TEXT,
+            page_count INTEGER NOT NULL DEFAULT 0,
+            chunk_count INTEGER NOT NULL DEFAULT 0,
+            file_size INTEGER NOT NULL DEFAULT 0,
+            indexed_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            warnings_json TEXT NOT NULL DEFAULT '[]',
+            UNIQUE(sha256, layer, project_scope, pack_id)
+          );
+          INSERT INTO kb_documents_v2 (
+            id, sha256, layer, project_scope, pack_id, title, source_path, format,
+            authority_tier, standard_code, region_tag, page_count, chunk_count,
+            file_size, indexed_at, updated_at, warnings_json
+          )
+          SELECT
+            id, sha256, layer, project_scope, '', title, source_path, format,
+            authority_tier, standard_code, region_tag, page_count, chunk_count,
+            file_size, indexed_at, updated_at, warnings_json
+          FROM kb_documents;
+          DROP TABLE kb_documents;
+          ALTER TABLE kb_documents_v2 RENAME TO kb_documents;
+        `)
+      })
+      migrateDocs()
+      this.db.pragma('foreign_keys = ON')
+    }
+
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS kb_documents (
         id TEXT PRIMARY KEY,
         sha256 TEXT NOT NULL,
-        layer TEXT NOT NULL CHECK(layer IN ('local_personal', 'local_project')),
+        layer TEXT NOT NULL CHECK(layer IN ('local_personal', 'local_project', 'org_pack')),
         project_scope TEXT NOT NULL DEFAULT '',
+        pack_id TEXT NOT NULL DEFAULT '',
         title TEXT NOT NULL,
         source_path TEXT NOT NULL,
         format TEXT NOT NULL CHECK(format IN ('pdf', 'md', 'txt', 'docx')),
@@ -304,11 +450,14 @@ export class LocalKnowledgeStore {
         indexed_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         warnings_json TEXT NOT NULL DEFAULT '[]',
-        UNIQUE(sha256, layer, project_scope)
+        UNIQUE(sha256, layer, project_scope, pack_id)
       );
 
       CREATE INDEX IF NOT EXISTS idx_kb_documents_layer_project
         ON kb_documents(layer, project_scope, updated_at DESC);
+
+      CREATE INDEX IF NOT EXISTS idx_kb_documents_pack
+        ON kb_documents(pack_id, updated_at DESC);
 
       CREATE INDEX IF NOT EXISTS idx_kb_documents_sha256
         ON kb_documents(sha256);
@@ -336,6 +485,39 @@ export class LocalKnowledgeStore {
         tokenize='unicode61'
       );
 
+      CREATE TABLE IF NOT EXISTS kb_chunk_vectors (
+        chunk_id TEXT NOT NULL REFERENCES kb_chunks(id) ON DELETE CASCADE,
+        doc_id TEXT NOT NULL REFERENCES kb_documents(id) ON DELETE CASCADE,
+        provider_id TEXT NOT NULL,
+        model_id TEXT NOT NULL,
+        dims INTEGER NOT NULL,
+        norm REAL NOT NULL DEFAULT 1.0,
+        vector_blob BLOB NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (chunk_id, provider_id, model_id)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_kb_chunk_vectors_provider
+        ON kb_chunk_vectors(provider_id, model_id, doc_id);
+
+      CREATE TABLE IF NOT EXISTS kb_org_packs (
+        pack_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        version TEXT NOT NULL,
+        organization TEXT NOT NULL DEFAULT '',
+        description TEXT NOT NULL DEFAULT '',
+        default_authority_tier TEXT NOT NULL DEFAULT 'internal'
+          CHECK(default_authority_tier IN ('district', 'municipal', 'provincial', 'national', 'internal')),
+        region_tag TEXT,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        archive_sha256 TEXT NOT NULL,
+        source_path TEXT NOT NULL DEFAULT '',
+        doc_count INTEGER NOT NULL DEFAULT 0,
+        chunk_count INTEGER NOT NULL DEFAULT 0,
+        installed_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS kb_page_cache (
         doc_sha256 TEXT NOT NULL,
         page_number INTEGER NOT NULL,
@@ -353,111 +535,387 @@ export class LocalKnowledgeStore {
     this.db.close()
   }
 
-  upsertDocument(
+  private upsertDocAndChunksInsideTx(
     input: UpsertLocalDocInput,
     chunks: readonly UpsertLocalChunkInput[]
   ): { doc: LocalKnowledgeDocV1; deduplicated: boolean } {
     const now = input.nowIso ?? new Date().toISOString()
     const projectScope = normalizeProjectScope(input.layer, input.projectId)
+    const packId = normalizePackId(input.layer, input.packId)
 
-    const run = this.db.transaction(() => {
-      const existing = this.db
-        .prepare('SELECT id, indexed_at FROM kb_documents WHERE sha256 = ? AND layer = ? AND project_scope = ?')
-        .get(input.sha256, input.layer, projectScope) as { id: string; indexed_at: string } | undefined
+    const existing = this.db
+      .prepare('SELECT id, indexed_at FROM kb_documents WHERE sha256 = ? AND layer = ? AND project_scope = ? AND pack_id = ?')
+      .get(input.sha256, input.layer, projectScope, packId) as { id: string; indexed_at: string } | undefined
 
-      const docId = existing?.id ?? input.id ?? `lkd_${createHash('sha256').update(`${input.sha256}:${input.layer}:${projectScope}:${randomUUID()}`).digest('hex').slice(0, 16)}`
-      const indexedAt = existing?.indexed_at ?? now
+    const docId = existing?.id ?? input.id ?? `lkd_${createHash('sha256').update(`${input.sha256}:${input.layer}:${projectScope}:${packId}:${randomUUID()}`).digest('hex').slice(0, 16)}`
+    const indexedAt = existing?.indexed_at ?? now
 
-      if (existing) {
-        this.db.prepare('DELETE FROM kb_chunks_fts WHERE doc_id = ?').run(docId)
-        this.db.prepare('DELETE FROM kb_chunks WHERE doc_id = ?').run(docId)
-        this.db
-          .prepare(`
-            UPDATE kb_documents
-            SET title = ?, source_path = ?, format = ?, authority_tier = ?,
-                standard_code = ?, region_tag = ?, page_count = ?, chunk_count = ?,
-                file_size = ?, updated_at = ?, warnings_json = ?
-            WHERE id = ?
-          `)
-          .run(
-            input.title.trim(),
-            input.sourcePath,
-            input.format,
-            input.authorityTier,
-            input.standardCode?.trim() || null,
-            input.regionTag?.trim() || null,
-            input.pageCount,
-            chunks.length,
-            input.fileSize,
-            now,
-            JSON.stringify(input.warnings ?? []),
-            docId
-          )
-      } else {
-        this.db
-          .prepare(`
-            INSERT INTO kb_documents (
-              id, sha256, layer, project_scope, title, source_path, format,
-              authority_tier, standard_code, region_tag, page_count, chunk_count,
-              file_size, indexed_at, updated_at, warnings_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `)
-          .run(
-            docId,
-            input.sha256,
-            input.layer,
-            projectScope,
-            input.title.trim(),
-            input.sourcePath,
-            input.format,
-            input.authorityTier,
-            input.standardCode?.trim() || null,
-            input.regionTag?.trim() || null,
-            input.pageCount,
-            chunks.length,
-            input.fileSize,
-            indexedAt,
-            now,
-            JSON.stringify(input.warnings ?? [])
-          )
-      }
-
-      const insertChunk = this.db.prepare(`
-        INSERT INTO kb_chunks (id, doc_id, chunk_index, page_number, heading_path_json, content, search_tokens, char_offset)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `)
-      const insertFts = this.db.prepare(`
-        INSERT INTO kb_chunks_fts (chunk_id, doc_id, title, heading, search_tokens)
-        VALUES (?, ?, ?, ?, ?)
-      `)
-
-      const titleTokens = tokenizeForCjkFts(`${input.title} ${input.standardCode ?? ''} ${input.regionTag ?? ''}`)
-      for (const chunk of chunks) {
-        const chunkId = `${docId}#${chunk.chunkIndex}`
-        const headingPath = chunk.headingPath ?? []
-        const headingTokens = tokenizeForCjkFts(headingPath.join(' '))
-        const contentTokens = tokenizeForCjkFts(chunk.content)
-        insertChunk.run(
-          chunkId,
-          docId,
-          chunk.chunkIndex,
-          chunk.pageNumber ?? null,
-          JSON.stringify(headingPath),
-          chunk.content,
-          contentTokens,
-          chunk.charOffset
+    if (existing) {
+      this.db.prepare('DELETE FROM kb_chunks_fts WHERE doc_id = ?').run(docId)
+      this.db.prepare('DELETE FROM kb_chunks WHERE doc_id = ?').run(docId)
+      this.db
+        .prepare(`
+          UPDATE kb_documents
+          SET title = ?, source_path = ?, format = ?, authority_tier = ?,
+              standard_code = ?, region_tag = ?, page_count = ?, chunk_count = ?,
+              file_size = ?, updated_at = ?, warnings_json = ?
+          WHERE id = ?
+        `)
+        .run(
+          input.title.trim(),
+          input.sourcePath,
+          input.format,
+          input.authorityTier,
+          input.standardCode?.trim() || null,
+          input.regionTag?.trim() || null,
+          input.pageCount,
+          chunks.length,
+          input.fileSize,
+          now,
+          JSON.stringify(input.warnings ?? []),
+          docId
         )
-        insertFts.run(chunkId, docId, titleTokens, headingTokens, contentTokens)
+    } else {
+      this.db
+        .prepare(`
+          INSERT INTO kb_documents (
+            id, sha256, layer, project_scope, pack_id, title, source_path, format,
+            authority_tier, standard_code, region_tag, page_count, chunk_count,
+            file_size, indexed_at, updated_at, warnings_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          docId,
+          input.sha256,
+          input.layer,
+          projectScope,
+          packId,
+          input.title.trim(),
+          input.sourcePath,
+          input.format,
+          input.authorityTier,
+          input.standardCode?.trim() || null,
+          input.regionTag?.trim() || null,
+          input.pageCount,
+          chunks.length,
+          input.fileSize,
+          indexedAt,
+          now,
+          JSON.stringify(input.warnings ?? [])
+        )
+    }
+
+    const insertChunk = this.db.prepare(`
+      INSERT INTO kb_chunks (id, doc_id, chunk_index, page_number, heading_path_json, content, search_tokens, char_offset)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    const insertFts = this.db.prepare(`
+      INSERT INTO kb_chunks_fts (chunk_id, doc_id, title, heading, search_tokens)
+      VALUES (?, ?, ?, ?, ?)
+    `)
+    const insertVector = this.db.prepare(`
+      INSERT OR REPLACE INTO kb_chunk_vectors (chunk_id, doc_id, provider_id, model_id, dims, norm, vector_blob, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+
+    const titleContext = `${input.title} ${input.standardCode ?? ''} ${input.regionTag ?? ''}`.trim()
+    const titleTokens = tokenizeForCjkFts(titleContext)
+    for (const chunk of chunks) {
+      const chunkId = `${docId}#${chunk.chunkIndex}`
+      const headingPath = chunk.headingPath ?? []
+      const headingText = headingPath.join(' ')
+      const headingTokens = tokenizeForCjkFts(headingText)
+      const contentTokens = tokenizeForCjkFts(chunk.content)
+      insertChunk.run(
+        chunkId,
+        docId,
+        chunk.chunkIndex,
+        chunk.pageNumber ?? null,
+        JSON.stringify(headingPath),
+        chunk.content,
+        contentTokens,
+        chunk.charOffset
+      )
+      insertFts.run(chunkId, docId, titleTokens, headingTokens, contentTokens)
+      const vec = computeBuiltinSemanticEmbedding(`${titleContext} ${headingText} ${chunk.content}`)
+      insertVector.run(
+        chunkId,
+        docId,
+        BUILTIN_SEMANTIC_PROVIDER_ID,
+        BUILTIN_SEMANTIC_MODEL_ID,
+        vec.length,
+        1.0,
+        serializeFloat32Vector(vec),
+        now
+      )
+    }
+
+    const saved = this.db.prepare('SELECT * FROM kb_documents WHERE id = ?').get(docId) as DocRow
+    return {
+      doc: rowToDoc(saved),
+      deduplicated: Boolean(existing)
+    }
+  }
+
+  upsertDocument(
+    input: UpsertLocalDocInput,
+    chunks: readonly UpsertLocalChunkInput[]
+  ): { doc: LocalKnowledgeDocV1; deduplicated: boolean } {
+    const run = this.db.transaction(() => this.upsertDocAndChunksInsideTx(input, chunks))
+    return run()
+  }
+
+  /**
+   * Atomically installs or hot-swaps an organization `.rwkb` standard pack.
+   * Replaces ONLY documents owned by `meta.packId` while preserving all
+   * personal docs, project docs, and other organization packs.
+   */
+  replaceOrgPack(
+    meta: UpsertOrgPackInput,
+    documents: ReadonlyArray<{ doc: UpsertLocalDocInput; chunks: readonly UpsertLocalChunkInput[] }>
+  ): { pack: OrgKnowledgePackRecordV1; docs: LocalKnowledgeDocV1[]; replaced: boolean; orphanedSha256s: string[] } {
+    const now = meta.nowIso ?? new Date().toISOString()
+    const run = this.db.transaction(() => {
+      const existingPack = this.db
+        .prepare('SELECT installed_at, enabled FROM kb_org_packs WHERE pack_id = ?')
+        .get(meta.packId) as { installed_at: string; enabled: number } | undefined
+
+      const oldDocs = this.db
+        .prepare("SELECT id, sha256 FROM kb_documents WHERE layer = 'org_pack' AND pack_id = ?")
+        .all(meta.packId) as Array<{ id: string; sha256: string }>
+
+      for (const oldDoc of oldDocs) {
+        this.db.prepare('DELETE FROM kb_chunks_fts WHERE doc_id = ?').run(oldDoc.id)
+        this.db.prepare('DELETE FROM kb_documents WHERE id = ?').run(oldDoc.id)
       }
 
-      const saved = this.db.prepare('SELECT * FROM kb_documents WHERE id = ?').get(docId) as DocRow
+      const savedDocs: LocalKnowledgeDocV1[] = []
+      let totalChunks = 0
+      for (const entry of documents) {
+        const res = this.upsertDocAndChunksInsideTx(
+          {
+            ...entry.doc,
+            layer: 'org_pack',
+            projectId: undefined,
+            packId: meta.packId,
+            nowIso: now
+          },
+          entry.chunks
+        )
+        savedDocs.push(res.doc)
+        totalChunks += entry.chunks.length
+      }
+
+      const enabled = meta.enabled !== undefined ? (meta.enabled ? 1 : 0) : (existingPack ? existingPack.enabled : 1)
+      const installedAt = existingPack?.installed_at ?? now
+
+      this.db
+        .prepare(`
+          INSERT INTO kb_org_packs (
+            pack_id, name, version, organization, description, default_authority_tier,
+            region_tag, enabled, archive_sha256, source_path, doc_count, chunk_count,
+            installed_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(pack_id) DO UPDATE SET
+            name = excluded.name,
+            version = excluded.version,
+            organization = excluded.organization,
+            description = excluded.description,
+            default_authority_tier = excluded.default_authority_tier,
+            region_tag = excluded.region_tag,
+            enabled = excluded.enabled,
+            archive_sha256 = excluded.archive_sha256,
+            source_path = excluded.source_path,
+            doc_count = excluded.doc_count,
+            chunk_count = excluded.chunk_count,
+            updated_at = excluded.updated_at
+        `)
+        .run(
+          meta.packId,
+          meta.name.trim(),
+          meta.version.trim(),
+          (meta.organization ?? '').trim(),
+          (meta.description ?? '').trim(),
+          meta.defaultAuthorityTier,
+          meta.regionTag?.trim() || null,
+          enabled,
+          meta.archiveSha256,
+          meta.sourcePath,
+          savedDocs.length,
+          totalChunks,
+          installedAt,
+          now
+        )
+
+      const orphanedSha256s: string[] = []
+      const seenOld = new Set<string>()
+      for (const oldDoc of oldDocs) {
+        if (seenOld.has(oldDoc.sha256)) continue
+        seenOld.add(oldDoc.sha256)
+        const ref = this.db
+          .prepare('SELECT COUNT(*) as cnt FROM kb_documents WHERE sha256 = ?')
+          .get(oldDoc.sha256) as { cnt: number }
+        if (ref.cnt === 0) {
+          this.db.prepare('DELETE FROM kb_page_cache WHERE doc_sha256 = ?').run(oldDoc.sha256)
+          orphanedSha256s.push(oldDoc.sha256)
+        }
+      }
+
+      const savedPack = this.db
+        .prepare('SELECT * FROM kb_org_packs WHERE pack_id = ?')
+        .get(meta.packId) as OrgPackRow
       return {
-        doc: rowToDoc(saved),
-        deduplicated: Boolean(existing)
+        pack: rowToOrgPack(savedPack),
+        docs: savedDocs,
+        replaced: Boolean(existingPack),
+        orphanedSha256s
       }
     })
-
     return run()
+  }
+
+  listOrgPacks(): OrgKnowledgePackRecordV1[] {
+    const rows = this.db
+      .prepare('SELECT * FROM kb_org_packs ORDER BY updated_at DESC, name ASC')
+      .all() as OrgPackRow[]
+    return rows.map(rowToOrgPack)
+  }
+
+  getOrgPack(packId: string): OrgKnowledgePackRecordV1 | null {
+    const row = this.db
+      .prepare('SELECT * FROM kb_org_packs WHERE pack_id = ?')
+      .get(packId) as OrgPackRow | undefined
+    return row ? rowToOrgPack(row) : null
+  }
+
+  setOrgPackEnabled(packId: string, enabled: boolean): OrgKnowledgePackRecordV1 | null {
+    const existing = this.getOrgPack(packId)
+    if (!existing) return null
+    const now = new Date().toISOString()
+    this.db
+      .prepare('UPDATE kb_org_packs SET enabled = ?, updated_at = ? WHERE pack_id = ?')
+      .run(enabled ? 1 : 0, now, packId)
+    return this.getOrgPack(packId)
+  }
+
+  deleteOrgPack(packId: string): { deleted: boolean; orphanedSha256s: string[] } {
+    const existing = this.getOrgPack(packId)
+    if (!existing) return { deleted: false, orphanedSha256s: [] }
+    const tx = this.db.transaction(() => {
+      const docs = this.db
+        .prepare("SELECT id, sha256 FROM kb_documents WHERE layer = 'org_pack' AND pack_id = ?")
+        .all(packId) as Array<{ id: string; sha256: string }>
+      for (const d of docs) {
+        this.db.prepare('DELETE FROM kb_chunks_fts WHERE doc_id = ?').run(d.id)
+        this.db.prepare('DELETE FROM kb_documents WHERE id = ?').run(d.id)
+      }
+      this.db.prepare('DELETE FROM kb_org_packs WHERE pack_id = ?').run(packId)
+
+      const orphanedSha256s: string[] = []
+      const seen = new Set<string>()
+      for (const d of docs) {
+        if (seen.has(d.sha256)) continue
+        seen.add(d.sha256)
+        const ref = this.db
+          .prepare('SELECT COUNT(*) as cnt FROM kb_documents WHERE sha256 = ?')
+          .get(d.sha256) as { cnt: number }
+        if (ref.cnt === 0) {
+          this.db.prepare('DELETE FROM kb_page_cache WHERE doc_sha256 = ?').run(d.sha256)
+          orphanedSha256s.push(d.sha256)
+        }
+      }
+      return orphanedSha256s
+    })
+    return { deleted: true, orphanedSha256s: tx() }
+  }
+
+  upsertChunkVectors(entries: readonly ChunkVectorWriteInput[]): number {
+    if (entries.length === 0) return 0
+    const now = new Date().toISOString()
+    const stmt = this.db.prepare(`
+      INSERT OR REPLACE INTO kb_chunk_vectors (chunk_id, doc_id, provider_id, model_id, dims, norm, vector_blob, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    const tx = this.db.transaction(() => {
+      for (const item of entries) {
+        stmt.run(
+          item.chunkId,
+          item.docId,
+          item.providerId,
+          item.modelId,
+          item.vector.length,
+          1.0,
+          serializeFloat32Vector(item.vector),
+          now
+        )
+      }
+    })
+    tx()
+    return entries.length
+  }
+
+  /**
+   * Ensures every stored chunk has an up-to-date built-in semantic vector
+   * (transparently backfilling databases migrated from v0.7.4).
+   */
+  ensureBuiltinVectorsIndexed(): number {
+    const missing = this.db
+      .prepare(`
+        SELECT c.id AS chunk_id, c.doc_id, c.heading_path_json, c.content,
+               d.title, d.standard_code, d.region_tag
+        FROM kb_chunks c
+        JOIN kb_documents d ON d.id = c.doc_id
+        LEFT JOIN kb_chunk_vectors v
+          ON v.chunk_id = c.id AND v.provider_id = ? AND v.model_id = ?
+        WHERE v.chunk_id IS NULL
+      `)
+      .all(BUILTIN_SEMANTIC_PROVIDER_ID, BUILTIN_SEMANTIC_MODEL_ID) as Array<{
+        chunk_id: string
+        doc_id: string
+        heading_path_json: string
+        content: string
+        title: string
+        standard_code: string | null
+        region_tag: string | null
+      }>
+
+    if (missing.length === 0) return 0
+    const writes: ChunkVectorWriteInput[] = missing.map((row) => {
+      let headingText = ''
+      try {
+        const arr = JSON.parse(row.heading_path_json)
+        if (Array.isArray(arr)) headingText = arr.join(' ')
+      } catch { /* ignore */ }
+      const fullText = `${row.title} ${row.standard_code ?? ''} ${row.region_tag ?? ''} ${headingText} ${row.content}`
+      return {
+        chunkId: row.chunk_id,
+        docId: row.doc_id,
+        providerId: BUILTIN_SEMANTIC_PROVIDER_ID,
+        modelId: BUILTIN_SEMANTIC_MODEL_ID,
+        vector: computeBuiltinSemanticEmbedding(fullText)
+      }
+    })
+    return this.upsertChunkVectors(writes)
+  }
+
+  getEmbeddingStatus(
+    providerId: EmbeddingProviderKindV1 = BUILTIN_SEMANTIC_PROVIDER_ID,
+    modelId: string = BUILTIN_SEMANTIC_MODEL_ID,
+    dims: number = BUILTIN_SEMANTIC_DIMS
+  ): EmbeddingStatusV1 {
+    const total = this.db.prepare('SELECT COUNT(*) as cnt FROM kb_chunks').get() as { cnt: number }
+    const indexed = this.db
+      .prepare('SELECT COUNT(*) as cnt FROM kb_chunk_vectors WHERE provider_id = ? AND model_id = ?')
+      .get(providerId, modelId) as { cnt: number }
+    return {
+      activeProvider: providerId,
+      activeModel: modelId,
+      dims,
+      rrfK: HYBRID_RRF_K,
+      indexedChunks: indexed.cnt,
+      totalChunks: total.cnt,
+      offlineReady: providerId !== 'openai_compatible'
+    }
   }
 
   getDocument(docId: string): LocalKnowledgeDocV1 | null {
@@ -471,31 +929,47 @@ export class LocalKnowledgeStore {
 
     const layer = filter.layer ?? 'all'
     if (layer === 'local_personal') {
-      clauses.push("layer = 'local_personal'")
+      clauses.push("d.layer = 'local_personal'")
     } else if (layer === 'local_project') {
-      clauses.push("layer = 'local_project'")
+      clauses.push("d.layer = 'local_project'")
       if (filter.projectId?.trim()) {
-        clauses.push('project_scope = ?')
+        clauses.push('d.project_scope = ?')
         params.push(filter.projectId.trim())
+      }
+    } else if (layer === 'org_pack') {
+      clauses.push("d.layer = 'org_pack'")
+      if (filter.packId?.trim()) {
+        clauses.push('d.pack_id = ?')
+        params.push(filter.packId.trim())
       }
     } else if (filter.projectId?.trim()) {
       if (filter.includePersonalWithProject !== false) {
-        clauses.push("(layer = 'local_personal' OR (layer = 'local_project' AND project_scope = ?))")
+        clauses.push("(d.layer = 'local_personal' OR d.layer = 'org_pack' OR (d.layer = 'local_project' AND d.project_scope = ?))")
         params.push(filter.projectId.trim())
       } else {
-        clauses.push("(layer = 'local_project' AND project_scope = ?)")
+        clauses.push("(d.layer = 'local_project' AND d.project_scope = ?)")
         params.push(filter.projectId.trim())
       }
     }
 
+    if (!filter.includeDisabledOrgPacks) {
+      clauses.push("(d.layer != 'org_pack' OR COALESCE(p.enabled, 1) = 1)")
+    }
+
     if (filter.authorityTier) {
-      clauses.push('authority_tier = ?')
+      clauses.push('d.authority_tier = ?')
       params.push(filter.authorityTier)
     }
 
     const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''
     const rows = this.db
-      .prepare(`SELECT * FROM kb_documents ${where} ORDER BY updated_at DESC, title ASC`)
+      .prepare(`
+        SELECT d.*
+        FROM kb_documents d
+        LEFT JOIN kb_org_packs p ON d.layer = 'org_pack' AND p.pack_id = d.pack_id
+        ${where}
+        ORDER BY d.updated_at DESC, d.title ASC
+      `)
       .all(...params) as DocRow[]
     return rows.map(rowToDoc)
   }
@@ -578,39 +1052,90 @@ export class LocalKnowledgeStore {
   }
 
   search(input: SearchLocalKnowledgeInput): LocalKnowledgeSearchHitV1[] {
-    const matchExpr = buildFtsMatchQuery(input.query)
-    if (!matchExpr) return []
+    const trimmed = input.query.trim()
+    if (!trimmed) return []
 
     const limit = Math.max(1, Math.min(30, input.limit ?? 8))
-    const clauses: string[] = ['kb_chunks_fts MATCH ?']
-    const params: unknown[] = [matchExpr]
+    const filterClauses: string[] = ["(d.layer != 'org_pack' OR COALESCE(p.enabled, 1) = 1)"]
+    const filterParams: unknown[] = []
 
     const layer = input.layer ?? 'all'
     if (layer === 'local_personal') {
-      clauses.push("d.layer = 'local_personal'")
+      filterClauses.push("d.layer = 'local_personal'")
     } else if (layer === 'local_project') {
-      clauses.push("d.layer = 'local_project'")
+      filterClauses.push("d.layer = 'local_project'")
       if (input.projectId?.trim()) {
-        clauses.push('d.project_scope = ?')
-        params.push(input.projectId.trim())
+        filterClauses.push('d.project_scope = ?')
+        filterParams.push(input.projectId.trim())
+      }
+    } else if (layer === 'org_pack') {
+      filterClauses.push("d.layer = 'org_pack'")
+      if (input.packId?.trim()) {
+        filterClauses.push('d.pack_id = ?')
+        filterParams.push(input.packId.trim())
       }
     } else if (input.projectId?.trim()) {
-      clauses.push("(d.layer = 'local_personal' OR (d.layer = 'local_project' AND d.project_scope = ?))")
-      params.push(input.projectId.trim())
+      filterClauses.push("(d.layer = 'local_personal' OR d.layer = 'org_pack' OR (d.layer = 'local_project' AND d.project_scope = ?))")
+      filterParams.push(input.projectId.trim())
     }
 
     if (input.authorityTier) {
-      clauses.push('d.authority_tier = ?')
-      params.push(input.authorityTier)
+      filterClauses.push('d.authority_tier = ?')
+      filterParams.push(input.authorityTier)
     }
 
     const fetchLimit = Math.min(60, limit * 4)
-    params.push(fetchLimit)
+    const rowByChunkId = new Map<string, Omit<SearchRow, 'bm25_rank'>>()
 
-    const runQuery = (expr: string): SearchRow[] => {
-      const bound = [...params]
-      bound[0] = expr
-      return this.db
+    // 1. FTS5 BM25 keyword candidate retrieval
+    const ftsRanked: Array<{ id: string; rank: number; bm25: number }> = []
+    const matchExpr = buildFtsMatchQuery(trimmed)
+    if (matchExpr) {
+      const ftsClauses = ['kb_chunks_fts MATCH ?', ...filterClauses]
+      const runQuery = (expr: string): SearchRow[] => {
+        return this.db
+          .prepare(`
+            SELECT
+              d.*,
+              c.id AS chunk_id,
+              c.page_number,
+              c.heading_path_json,
+              c.content,
+              bm25(kb_chunks_fts, 3.0, 1.5, 1.0) AS bm25_rank
+            FROM kb_chunks_fts
+            JOIN kb_chunks c ON c.id = kb_chunks_fts.chunk_id
+            JOIN kb_documents d ON d.id = c.doc_id
+            LEFT JOIN kb_org_packs p ON d.layer = 'org_pack' AND p.pack_id = d.pack_id
+            WHERE ${ftsClauses.join(' AND ')}
+            ORDER BY bm25_rank ASC
+            LIMIT ?
+          `)
+          .all(expr, ...filterParams, fetchLimit) as SearchRow[]
+      }
+
+      let rows = runQuery(matchExpr)
+      if (rows.length === 0 && matchExpr.includes(' AND ')) {
+        rows = runQuery(matchExpr.replaceAll(' AND ', ' OR '))
+      }
+      rows.forEach((row, idx) => {
+        ftsRanked.push({ id: row.chunk_id, rank: idx + 1, bm25: row.bm25_rank })
+        rowByChunkId.set(row.chunk_id, row)
+      })
+    }
+
+    // 2. Semantic vector cosine retrieval (offline built-in or external ONNX/OpenAI vector)
+    const vectorRanked: Array<{ id: string; rank: number; cosine: number }> = []
+    const cosineByChunkId = new Map<string, number>()
+
+    if (!input.ftsOnly) {
+      const providerId = input.vectorProviderId ?? BUILTIN_SEMANTIC_PROVIDER_ID
+      const modelId = input.vectorModelId ?? BUILTIN_SEMANTIC_MODEL_ID
+      if (providerId === BUILTIN_SEMANTIC_PROVIDER_ID && modelId === BUILTIN_SEMANTIC_MODEL_ID) {
+        this.ensureBuiltinVectorsIndexed()
+      }
+      const queryVector = input.queryVector ?? computeBuiltinSemanticEmbedding(trimmed)
+      const vecClauses = ['v.provider_id = ?', 'v.model_id = ?', ...filterClauses]
+      const vecRows = this.db
         .prepare(`
           SELECT
             d.*,
@@ -618,32 +1143,49 @@ export class LocalKnowledgeStore {
             c.page_number,
             c.heading_path_json,
             c.content,
-            bm25(kb_chunks_fts, 3.0, 1.5, 1.0) AS bm25_rank
-          FROM kb_chunks_fts
-          JOIN kb_chunks c ON c.id = kb_chunks_fts.chunk_id
+            v.dims,
+            v.vector_blob
+          FROM kb_chunk_vectors v
+          JOIN kb_chunks c ON c.id = v.chunk_id
           JOIN kb_documents d ON d.id = c.doc_id
-          WHERE ${clauses.join(' AND ')}
-          ORDER BY bm25_rank ASC
-          LIMIT ?
+          LEFT JOIN kb_org_packs p ON d.layer = 'org_pack' AND p.pack_id = d.pack_id
+          WHERE ${vecClauses.join(' AND ')}
         `)
-        .all(...bound) as SearchRow[]
+        .all(providerId, modelId, ...filterParams) as VectorCandidateRow[]
+
+      const scored: Array<{ row: VectorCandidateRow; cosine: number }> = []
+      const minCosineThreshold = input.queryVector ? 0.22 : 0.33
+      for (const row of vecRows) {
+        const chunkVec = deserializeFloat32Vector(row.vector_blob, row.dims)
+        const cos = cosineSimilarityNormalized(queryVector, chunkVec)
+        if (cos >= minCosineThreshold) {
+          scored.push({ row, cosine: cos })
+        }
+      }
+      scored.sort((a, b) => b.cosine - a.cosine)
+      scored.slice(0, fetchLimit).forEach((entry, idx) => {
+        vectorRanked.push({ id: entry.row.chunk_id, rank: idx + 1, cosine: entry.cosine })
+        cosineByChunkId.set(entry.row.chunk_id, entry.cosine)
+        if (!rowByChunkId.has(entry.row.chunk_id)) {
+          rowByChunkId.set(entry.row.chunk_id, entry.row)
+        }
+      })
     }
 
-    let rows = runQuery(matchExpr)
-    // If strict AND yielded no hits for a multi-term query, broaden smoothly to OR
-    if (rows.length === 0 && matchExpr.includes(' AND ')) {
-      rows = runQuery(matchExpr.replaceAll(' AND ', ' OR '))
-    }
+    if (ftsRanked.length === 0 && vectorRanked.length === 0) return []
 
-    const hits: LocalKnowledgeSearchHitV1[] = rows.map((row) => {
+    // 3. Reciprocal Rank Fusion (RRF, k = 60) + authority & layer precedence weighting
+    const fused = fuseReciprocalRank(ftsRanked, vectorRanked, HYBRID_RRF_K)
+    const hits: LocalKnowledgeSearchHitV1[] = []
+
+    for (const entry of fused) {
+      const row = rowByChunkId.get(entry.id)
+      if (!row) continue
       const authorityRank = AUTHORITY_TIER_RANK[row.authority_tier]
-      // bm25() in SQLite FTS5 is negative (more negative = stronger match)
-      const baseRelevance = Math.max(0.05, Math.min(10, -row.bm25_rank))
-      // Modest authority-tier boost (district +20%, municipal +15%, provincial +10%, national +5%, internal 0%)
       const authorityBoost = 1 + (5 - authorityRank) * 0.05
-      // Slight project-layer boost when scoped to the current project
-      const projectBoost = row.layer === 'local_project' ? 1.08 : 1.0
-      const score = Number((baseRelevance * authorityBoost * projectBoost).toFixed(4))
+      const layerBoost = row.layer === 'local_project' ? 1.08 : row.layer === 'org_pack' ? 1.04 : 1.0
+      // Scale RRF (~0.015–0.033) to readable positive score (~1.5–4.0+)
+      const score = Number((entry.rrfScore * 100 * authorityBoost * layerBoost).toFixed(4))
 
       let headingPath: string[] = []
       try {
@@ -651,7 +1193,8 @@ export class LocalKnowledgeStore {
         if (Array.isArray(parsed)) headingPath = parsed.filter((item): item is string => typeof item === 'string')
       } catch { /* ignore */ }
 
-      return {
+      const cos = cosineByChunkId.get(entry.id)
+      hits.push({
         docId: row.id,
         chunkId: row.chunk_id,
         docTitle: row.title,
@@ -659,17 +1202,22 @@ export class LocalKnowledgeStore {
         format: row.format,
         layer: row.layer,
         ...(row.project_scope ? { projectId: row.project_scope } : {}),
+        ...(row.pack_id ? { packId: row.pack_id } : {}),
         authorityTier: row.authority_tier,
         authorityRank,
         ...(row.standard_code ? { standardCode: row.standard_code } : {}),
         ...(row.region_tag ? { regionTag: row.region_tag } : {}),
         ...(row.page_number !== null ? { pageNumber: row.page_number } : {}),
         headingPath,
-        snippet: buildSnippet(row.content, input.query),
+        snippet: buildSnippet(row.content, trimmed),
         score,
+        retrievalMode: entry.retrievalMode,
+        ...(entry.ftsRank !== undefined ? { ftsRank: entry.ftsRank } : {}),
+        ...(entry.vectorRank !== undefined ? { vectorRank: entry.vectorRank } : {}),
+        ...(cos !== undefined ? { cosineSimilarity: Number(cos.toFixed(4)) } : {}),
         pageImageAvailable: row.format === 'pdf' && row.page_number !== null
-      }
-    })
+      })
+    }
 
     hits.sort((a, b) => {
       if (b.score !== a.score) return b.score - a.score
@@ -739,12 +1287,32 @@ export class LocalKnowledgeStore {
           .prepare("SELECT COUNT(*) as docs, COALESCE(SUM(chunk_count), 0) as chunks, COALESCE(SUM(page_count), 0) as pages FROM kb_documents WHERE layer = 'local_project'")
           .get() as { docs: number; chunks: number; pages: number })
 
+    const orgPack = this.db
+      .prepare(`
+        SELECT COUNT(*) as docs, COALESCE(SUM(d.chunk_count), 0) as chunks, COALESCE(SUM(d.page_count), 0) as pages
+        FROM kb_documents d
+        LEFT JOIN kb_org_packs p ON p.pack_id = d.pack_id
+        WHERE d.layer = 'org_pack' AND COALESCE(p.enabled, 1) = 1
+      `)
+      .get() as { docs: number; chunks: number; pages: number }
+
+    const packCount = this.db
+      .prepare('SELECT COUNT(*) as cnt FROM kb_org_packs')
+      .get() as { cnt: number }
+
+    const vecCount = this.db
+      .prepare('SELECT COUNT(DISTINCT chunk_id) as cnt FROM kb_chunk_vectors')
+      .get() as { cnt: number }
+
     return {
-      totalDocs: personal.docs + project.docs,
+      totalDocs: personal.docs + project.docs + orgPack.docs,
       personalDocs: personal.docs,
       projectDocs: project.docs,
-      totalChunks: personal.chunks + project.chunks,
-      totalPages: personal.pages + project.pages
+      orgPackDocs: orgPack.docs,
+      orgPackCount: packCount.cnt,
+      totalChunks: personal.chunks + project.chunks + orgPack.chunks,
+      vectorIndexedChunks: vecCount.cnt,
+      totalPages: personal.pages + project.pages + orgPack.pages
     }
   }
 }

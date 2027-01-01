@@ -1,25 +1,37 @@
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { dialog, type BrowserWindow } from 'electron'
 import JSZip from 'jszip'
 import {
   LocalKnowledgeStore,
+  RWKB_MANIFEST_FILENAME,
+  RWKB_MAX_ARCHIVE_BYTES,
+  RWKB_MAX_ENTRY_BYTES,
+  buildOrgPackManifest,
   detectLocalKnowledgeFormat,
   indexLocalDocumentIntoStore,
+  parseOrgPackManifest,
+  prepareLocalDocumentForStore,
   resolveStandardAuthority,
+  sanitizeRwkbEntryPath,
   sha256Buffer
 } from '../../../kun/src/knowledge/index'
 import type {
   LocalKnowledgeDoc,
   LocalKnowledgeDocChunksResult,
+  LocalKnowledgeEmbeddingStatus,
   LocalKnowledgeImportError,
   LocalKnowledgeImportResult,
   LocalKnowledgeLayer,
   LocalKnowledgeListResult,
   LocalKnowledgePageImageResult,
   LocalKnowledgeSearchResult,
+  OrgKnowledgePackExportResult,
+  OrgKnowledgePackImportResult,
+  OrgKnowledgePackListResult,
+  OrgKnowledgePackRecord,
   StandardAuthorityTier
 } from '../../shared/local-knowledge'
 import { analyzePdfDocument, renderPdfPageToPng } from './pdf-document-service'
@@ -111,6 +123,7 @@ export class LocalKnowledgeService {
   private readonly knowledgeRoot: string
   private readonly sqlitePath: string
   private readonly pageCacheRoot: string
+  private readonly orgPacksRoot: string
 
   constructor(options: { workwiseHome?: string; knowledgeRoot?: string } = {}) {
     this.knowledgeRoot = options.knowledgeRoot
@@ -118,6 +131,7 @@ export class LocalKnowledgeService {
       : resolveLocalKnowledgeRoot(options.workwiseHome)
     this.sqlitePath = join(this.knowledgeRoot, 'library.sqlite')
     this.pageCacheRoot = join(this.knowledgeRoot, 'page-cache')
+    this.orgPacksRoot = join(this.knowledgeRoot, 'org-packs')
   }
 
   private ensureStore(): LocalKnowledgeStore {
@@ -391,6 +405,340 @@ export class LocalKnowledgeService {
       offset: input.offset ?? 0
     })
     return { doc, chunks }
+  }
+
+  getEmbeddingStatus(): LocalKnowledgeEmbeddingStatus {
+    const store = this.ensureStore()
+    store.ensureBuiltinVectorsIndexed()
+    return store.getEmbeddingStatus()
+  }
+
+  listOrgPacks(projectId?: string): OrgKnowledgePackListResult {
+    const store = this.ensureStore()
+    return {
+      packs: store.listOrgPacks(),
+      stats: store.getStats(projectId)
+    }
+  }
+
+  async importOrgPack(input: {
+    archivePath: string
+    projectId?: string
+  }): Promise<OrgKnowledgePackImportResult> {
+    const store = this.ensureStore()
+    const absArchive = resolve(input.archivePath)
+    const errors: LocalKnowledgeImportError[] = []
+
+    const archiveInfo = await stat(absArchive)
+    if (!archiveInfo.isFile()) {
+      throw new Error('所选路径不是有效的 .rwkb 组织规范包文件。')
+    }
+    if (archiveInfo.size > RWKB_MAX_ARCHIVE_BYTES) {
+      throw new Error('单个 .rwkb 组织规范包超过 128 MB 上限。')
+    }
+
+    const archiveBytes = await readFile(absArchive)
+    const archiveSha256 = sha256Buffer(archiveBytes)
+    const zip = await JSZip.loadAsync(archiveBytes)
+
+    const manifestEntry = zip.file(RWKB_MANIFEST_FILENAME)
+    if (!manifestEntry) {
+      throw new Error('无效的 .rwkb 组织规范包：根目录缺少 manifest.json。')
+    }
+    const manifest = parseOrgPackManifest(await manifestEntry.async('string'))
+
+    const packDir = join(this.orgPacksRoot, manifest.packId)
+    if (!isPathInsideRoot(packDir, this.orgPacksRoot)) {
+      throw new Error('非法的组织规范包 packId。')
+    }
+
+    // Stage extracted files into a fresh directory before swapping cleanly
+    const stagingDir = join(this.orgPacksRoot, `.staging-${manifest.packId}-${Date.now()}`)
+    await mkdir(stagingDir, { recursive: true })
+
+    try {
+      const preparedDocs: Array<ReturnType<typeof prepareLocalDocumentForStore>> = []
+
+      for (const docEntry of manifest.documents) {
+        const safeRel = sanitizeRwkbEntryPath(docEntry.path)
+        const zipFile = zip.file(safeRel)
+        if (!zipFile) {
+          errors.push({ path: safeRel, reason: 'manifest.json 中声明的文件在压缩包中不存在。' })
+          continue
+        }
+        const format = detectLocalKnowledgeFormat(safeRel)
+        if (!format) {
+          errors.push({ path: safeRel, reason: '不支持的文档格式。' })
+          continue
+        }
+        const fileBytes = await zipFile.async('nodebuffer')
+        if (fileBytes.byteLength > RWKB_MAX_ENTRY_BYTES) {
+          errors.push({ path: safeRel, reason: '包内单文件超过 64 MB 上限。' })
+          continue
+        }
+
+        const stagedFilePath = join(stagingDir, safeRel)
+        const finalFilePath = join(packDir, safeRel)
+        if (!isPathInsideRoot(stagedFilePath, stagingDir) || !isPathInsideRoot(finalFilePath, packDir)) {
+          errors.push({ path: safeRel, reason: '非法文件路径，已拦截。' })
+          continue
+        }
+        await mkdir(dirname(stagedFilePath), { recursive: true })
+        await writeFile(stagedFilePath, fileBytes)
+
+        const fileSha256 = sha256Buffer(fileBytes)
+        if (format === 'pdf') {
+          const analyzed = await analyzePdfDocument(stagedFilePath)
+          const warnings = [...analyzed.warnings]
+          if (!analyzed.searchable) {
+            warnings.push('该 PDF 为扫描件或无文本层，仍支持按页码查看高清原图。')
+          }
+          preparedDocs.push(
+            prepareLocalDocumentForStore({
+              sourcePath: finalFilePath,
+              fileSize: fileBytes.byteLength,
+              sha256: fileSha256,
+              format: 'pdf',
+              layer: 'org_pack',
+              packId: manifest.packId,
+              title: docEntry.title,
+              authorityTier: docEntry.authorityTier ?? manifest.defaultAuthorityTier,
+              standardCode: docEntry.standardCode,
+              regionTag: docEntry.regionTag ?? manifest.regionTag,
+              pdfPages: analyzed.pages,
+              pageCount: analyzed.pageCount,
+              warnings
+            })
+          )
+        } else if (format === 'docx') {
+          const textContent = await extractDocxPlainText(fileBytes)
+          preparedDocs.push(
+            prepareLocalDocumentForStore({
+              sourcePath: finalFilePath,
+              fileSize: fileBytes.byteLength,
+              sha256: fileSha256,
+              format: 'docx',
+              layer: 'org_pack',
+              packId: manifest.packId,
+              title: docEntry.title,
+              authorityTier: docEntry.authorityTier ?? manifest.defaultAuthorityTier,
+              standardCode: docEntry.standardCode,
+              regionTag: docEntry.regionTag ?? manifest.regionTag,
+              textContent,
+              pageCount: 1
+            })
+          )
+        } else {
+          const textContent = fileBytes.toString('utf8')
+          preparedDocs.push(
+            prepareLocalDocumentForStore({
+              sourcePath: finalFilePath,
+              fileSize: fileBytes.byteLength,
+              sha256: fileSha256,
+              format,
+              layer: 'org_pack',
+              packId: manifest.packId,
+              title: docEntry.title,
+              authorityTier: docEntry.authorityTier ?? manifest.defaultAuthorityTier,
+              standardCode: docEntry.standardCode,
+              regionTag: docEntry.regionTag ?? manifest.regionTag,
+              textContent,
+              pageCount: 1
+            })
+          )
+        }
+      }
+
+      if (preparedDocs.length === 0) {
+        throw new Error(errors[0]?.reason || '组织规范包内未包含可索引文档。')
+      }
+
+      // Hot-swap on disk: replace packDir with verified extracted content
+      await rm(packDir, { recursive: true, force: true }).catch(() => undefined)
+      await mkdir(packDir, { recursive: true })
+      for (const docEntry of manifest.documents) {
+        const safeRel = sanitizeRwkbEntryPath(docEntry.path)
+        const stagedFile = join(stagingDir, safeRel)
+        if (!existsSync(stagedFile)) continue
+        const targetFile = join(packDir, safeRel)
+        await mkdir(dirname(targetFile), { recursive: true })
+        await writeFile(targetFile, await readFile(stagedFile))
+      }
+
+      const result = store.replaceOrgPack(
+        {
+          packId: manifest.packId,
+          name: manifest.name,
+          version: manifest.version,
+          organization: manifest.organization,
+          description: manifest.description,
+          defaultAuthorityTier: manifest.defaultAuthorityTier,
+          regionTag: manifest.regionTag,
+          archiveSha256,
+          sourcePath: absArchive
+        },
+        preparedDocs
+      )
+
+      for (const orphanSha of result.orphanedSha256s) {
+        const cacheDir = join(this.pageCacheRoot, orphanSha)
+        if (isPathInsideRoot(cacheDir, this.pageCacheRoot)) {
+          await rm(cacheDir, { recursive: true, force: true }).catch(() => undefined)
+        }
+      }
+
+      return {
+        pack: result.pack,
+        docs: result.docs,
+        replaced: result.replaced,
+        errors,
+        stats: store.getStats(input.projectId)
+      }
+    } finally {
+      await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined)
+    }
+  }
+
+  async pickAndImportOrgPack(input: {
+    ownerWindow?: BrowserWindow | null
+    showOpenDialog?: (options: Electron.OpenDialogOptions) => Promise<Electron.OpenDialogReturnValue>
+    projectId?: string
+  } = {}): Promise<OrgKnowledgePackImportResult> {
+    const dialogOptions: Electron.OpenDialogOptions = {
+      title: '选择 .rwkb 组织规范包导入或热更新',
+      properties: ['openFile'],
+      filters: [
+        { name: 'RailWise 组织规范包 (.rwkb, .zip)', extensions: ['rwkb', 'zip'] }
+      ]
+    }
+    const picked = input.showOpenDialog
+      ? await input.showOpenDialog(dialogOptions)
+      : input.ownerWindow
+        ? await dialog.showOpenDialog(input.ownerWindow, dialogOptions)
+        : await dialog.showOpenDialog(dialogOptions)
+
+    if (picked.canceled || picked.filePaths.length === 0) {
+      return {
+        cancelled: true,
+        docs: [],
+        errors: [],
+        stats: this.ensureStore().getStats(input.projectId)
+      }
+    }
+    return this.importOrgPack({
+      archivePath: picked.filePaths[0]!,
+      projectId: input.projectId
+    })
+  }
+
+  setOrgPackEnabled(input: {
+    packId: string
+    enabled: boolean
+    projectId?: string
+  }): { pack: OrgKnowledgePackRecord | null; stats: LocalKnowledgeListResult['stats'] } {
+    const store = this.ensureStore()
+    const pack = store.setOrgPackEnabled(input.packId, input.enabled)
+    return {
+      pack,
+      stats: store.getStats(input.projectId)
+    }
+  }
+
+  async deleteOrgPack(packId: string, projectId?: string): Promise<{ deleted: boolean; stats: LocalKnowledgeListResult['stats'] }> {
+    const store = this.ensureStore()
+    const res = store.deleteOrgPack(packId)
+    if (res.deleted) {
+      const packDir = join(this.orgPacksRoot, packId)
+      if (isPathInsideRoot(packDir, this.orgPacksRoot)) {
+        await rm(packDir, { recursive: true, force: true }).catch(() => undefined)
+      }
+      for (const orphanSha of res.orphanedSha256s) {
+        const cacheDir = join(this.pageCacheRoot, orphanSha)
+        if (isPathInsideRoot(cacheDir, this.pageCacheRoot)) {
+          await rm(cacheDir, { recursive: true, force: true }).catch(() => undefined)
+        }
+      }
+    }
+    return {
+      deleted: res.deleted,
+      stats: store.getStats(projectId)
+    }
+  }
+
+  async exportOrgPack(input: {
+    packId: string
+    name: string
+    version: string
+    organization?: string
+    description?: string
+    defaultAuthorityTier?: StandardAuthorityTier
+    regionTag?: string
+    docIds: readonly string[]
+    outputPath: string
+  }): Promise<OrgKnowledgePackExportResult> {
+    const store = this.ensureStore()
+    const zip = new JSZip()
+    const manifestDocs: Array<{
+      path: string
+      title: string
+      authorityTier: StandardAuthorityTier
+      standardCode?: string
+      regionTag?: string
+    }> = []
+    const usedNames = new Set<string>()
+
+    for (const docId of input.docIds) {
+      const doc = store.getDocument(docId)
+      if (!doc || !existsSync(doc.sourcePath)) continue
+      const base = basename(doc.sourcePath).replace(/[^a-zA-Z0-9._\u4e00-\u9fff-]/g, '_') || `${doc.id}.${doc.format}`
+      let entryRel = `docs/${base}`
+      let counter = 1
+      while (usedNames.has(entryRel)) {
+        entryRel = `docs/${counter++}_${base}`
+      }
+      usedNames.add(entryRel)
+      const bytes = await readFile(doc.sourcePath)
+      zip.file(entryRel, bytes)
+      manifestDocs.push({
+        path: entryRel,
+        title: doc.title,
+        authorityTier: doc.authorityTier,
+        ...(doc.standardCode ? { standardCode: doc.standardCode } : {}),
+        ...(doc.regionTag ? { regionTag: doc.regionTag } : {})
+      })
+    }
+
+    if (manifestDocs.length === 0) {
+      return {
+        ok: false,
+        packId: input.packId,
+        docCount: 0,
+        error: '没有找到可导出的有效源文件，请先导入本地资料。'
+      }
+    }
+
+    const manifest = buildOrgPackManifest({
+      packId: input.packId,
+      name: input.name,
+      version: input.version,
+      organization: input.organization,
+      description: input.description,
+      defaultAuthorityTier: input.defaultAuthorityTier ?? 'internal',
+      regionTag: input.regionTag,
+      documents: manifestDocs
+    })
+    zip.file(RWKB_MANIFEST_FILENAME, JSON.stringify(manifest, null, 2))
+    const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })
+    const absOutput = resolve(input.outputPath)
+    await mkdir(dirname(absOutput), { recursive: true })
+    await writeFile(absOutput, buffer)
+    return {
+      ok: true,
+      outputPath: absOutput,
+      packId: manifest.packId,
+      docCount: manifestDocs.length,
+      sha256: sha256Buffer(buffer)
+    }
   }
 
   async getPageImage(input: {

@@ -155,7 +155,7 @@ export type CitationAuditReportV1 = z.infer<typeof CitationAuditReportV1>
 export const LocalKnowledgeFormatV1 = z.enum(['pdf', 'md', 'txt', 'docx'])
 export type LocalKnowledgeFormatV1 = z.infer<typeof LocalKnowledgeFormatV1>
 
-export const LocalKnowledgeLayerV1 = z.enum(['local_personal', 'local_project'])
+export const LocalKnowledgeLayerV1 = z.enum(['local_personal', 'local_project', 'org_pack'])
 export type LocalKnowledgeLayerV1 = z.infer<typeof LocalKnowledgeLayerV1>
 
 export const LocalKnowledgeDocV1 = z.object({
@@ -163,6 +163,7 @@ export const LocalKnowledgeDocV1 = z.object({
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   layer: LocalKnowledgeLayerV1,
   projectId: z.string().optional(),
+  packId: z.string().optional(),
   title: z.string().min(1),
   sourcePath: z.string().min(1),
   format: LocalKnowledgeFormatV1,
@@ -197,6 +198,7 @@ export const LocalKnowledgeSearchHitV1 = z.object({
   format: LocalKnowledgeFormatV1,
   layer: LocalKnowledgeLayerV1,
   projectId: z.string().optional(),
+  packId: z.string().optional(),
   authorityTier: StandardAuthorityTierV1,
   authorityRank: z.number().int().min(1).max(5),
   standardCode: z.string().optional(),
@@ -205,6 +207,10 @@ export const LocalKnowledgeSearchHitV1 = z.object({
   headingPath: z.array(z.string()).default([]),
   snippet: z.string(),
   score: z.number(),
+  retrievalMode: z.enum(['hybrid_rrf', 'fts_only', 'vector_only']).optional(),
+  ftsRank: z.number().int().positive().optional(),
+  vectorRank: z.number().int().positive().optional(),
+  cosineSimilarity: z.number().optional(),
   pageImageAvailable: z.boolean()
 })
 export type LocalKnowledgeSearchHitV1 = z.infer<typeof LocalKnowledgeSearchHitV1>
@@ -213,10 +219,72 @@ export const LocalKnowledgeStatsV1 = z.object({
   totalDocs: z.number().int().nonnegative(),
   personalDocs: z.number().int().nonnegative(),
   projectDocs: z.number().int().nonnegative(),
+  orgPackDocs: z.number().int().nonnegative().default(0),
+  orgPackCount: z.number().int().nonnegative().default(0),
   totalChunks: z.number().int().nonnegative(),
+  vectorIndexedChunks: z.number().int().nonnegative().default(0),
   totalPages: z.number().int().nonnegative()
 })
 export type LocalKnowledgeStatsV1 = z.infer<typeof LocalKnowledgeStatsV1>
+
+export const OrgKnowledgePackDocEntryV1 = z.object({
+  path: z.string().trim().min(1).max(512),
+  title: z.string().trim().min(1).max(256).optional(),
+  authorityTier: StandardAuthorityTierV1.optional(),
+  standardCode: z.string().trim().max(128).optional(),
+  regionTag: z.string().trim().max(128).optional()
+})
+export type OrgKnowledgePackDocEntryV1 = z.infer<typeof OrgKnowledgePackDocEntryV1>
+
+export const OrgKnowledgePackManifestV1 = z.object({
+  schemaVersion: z.literal(1),
+  packId: z.string().trim().min(2).max(128).regex(/^[a-z0-9][a-z0-9._-]*$/i),
+  name: z.string().trim().min(1).max(200),
+  version: z.string().trim().min(1).max(64),
+  organization: z.string().trim().max(200).default(''),
+  description: z.string().trim().max(1000).default(''),
+  defaultAuthorityTier: StandardAuthorityTierV1.default('internal'),
+  regionTag: z.string().trim().max(128).optional(),
+  createdAt: z.string().trim().max(64).optional(),
+  documents: z.array(OrgKnowledgePackDocEntryV1).min(1).max(500)
+})
+export type OrgKnowledgePackManifestV1 = z.infer<typeof OrgKnowledgePackManifestV1>
+
+export const OrgKnowledgePackRecordV1 = z.object({
+  packId: z.string().min(1),
+  name: z.string().min(1),
+  version: z.string().min(1),
+  organization: z.string(),
+  description: z.string(),
+  defaultAuthorityTier: StandardAuthorityTierV1,
+  regionTag: z.string().optional(),
+  enabled: z.boolean(),
+  archiveSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  sourcePath: z.string(),
+  docCount: z.number().int().nonnegative(),
+  chunkCount: z.number().int().nonnegative(),
+  installedAt: z.string().min(1),
+  updatedAt: z.string().min(1)
+})
+export type OrgKnowledgePackRecordV1 = z.infer<typeof OrgKnowledgePackRecordV1>
+
+export const EmbeddingProviderKindV1 = z.enum([
+  'local_cjk_semantic',
+  'onnx_local',
+  'openai_compatible'
+])
+export type EmbeddingProviderKindV1 = z.infer<typeof EmbeddingProviderKindV1>
+
+export const EmbeddingStatusV1 = z.object({
+  activeProvider: EmbeddingProviderKindV1,
+  activeModel: z.string().min(1),
+  dims: z.number().int().positive(),
+  rrfK: z.number().int().positive(),
+  indexedChunks: z.number().int().nonnegative(),
+  totalChunks: z.number().int().nonnegative(),
+  offlineReady: z.boolean()
+})
+export type EmbeddingStatusV1 = z.infer<typeof EmbeddingStatusV1>
 
 export const AuthorityCandidateV1 = z.object({
   id: z.string().min(1),

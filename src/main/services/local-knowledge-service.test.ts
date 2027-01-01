@@ -219,4 +219,85 @@ describe('LocalKnowledgeService (v0.7.4)', () => {
       service.close()
     }
   })
+
+  it('exports, imports, hot-swaps, toggles, and deletes .rwkb organization standard packs while supporting offline hybrid RRF search', async () => {
+    const root = await createTempDir()
+    const kbRoot = join(root, 'knowledge')
+    const mdPath = join(root, '企业抗突涌技术规程.md')
+    await writeFile(
+      mdPath,
+      '# 软土基坑承压水突涌企业控制标准\n\n承压水含水层存在时，抗突涌安全系数不应低于 1.10。\n',
+      'utf8'
+    )
+
+    const service = new LocalKnowledgeService({ knowledgeRoot: kbRoot })
+    try {
+      const imp = await service.importFiles({
+        paths: [mdPath],
+        layer: 'local_personal',
+        authorityTier: 'municipal',
+        regionTag: '宁波市'
+      })
+      expect(imp.imported).toHaveLength(1)
+
+      // Export local doc as a .rwkb organization pack archive
+      const rwkbPath = join(root, 'ningbo-org-pack.rwkb')
+      const exported = await service.exportOrgPack({
+        packId: 'ningbo-geotech-pack',
+        name: '宁波岩土与基坑企业标准包',
+        version: '2027.1',
+        organization: '宁波睿威工程技术有限公司',
+        defaultAuthorityTier: 'municipal',
+        regionTag: '宁波市',
+        docIds: [imp.imported[0]!.id],
+        outputPath: rwkbPath
+      })
+      expect(exported.ok).toBe(true)
+      expect(exported.docCount).toBe(1)
+      expect(existsSync(rwkbPath)).toBe(true)
+
+      // Import into a clean second service instance and verify semantic RRF recall
+      const kbRoot2 = join(root, 'knowledge-peer')
+      const peer = new LocalKnowledgeService({ knowledgeRoot: kbRoot2 })
+      try {
+        const installed = await peer.importOrgPack({ archivePath: rwkbPath })
+        expect(installed.replaced).toBe(false)
+        expect(installed.pack?.packId).toBe('ningbo-geotech-pack')
+        expect(installed.pack?.version).toBe('2027.1')
+        expect(installed.docs).toHaveLength(1)
+        expect(installed.docs[0]!.layer).toBe('org_pack')
+
+        // Synonym query ("基坑底板顶托失稳") recalls "承压水突涌" offline via RRF vector search!
+        const semanticRes = peer.search({ query: '基坑底板顶托失稳' })
+        expect(semanticRes.hits.length).toBeGreaterThan(0)
+        expect(semanticRes.hits[0]!.layer).toBe('org_pack')
+        expect(semanticRes.hits[0]!.vectorRank).toBe(1)
+
+        // Embedding status confirms chunks indexed offline
+        const embStatus = peer.getEmbeddingStatus()
+        expect(embStatus.offlineReady).toBe(true)
+        expect(embStatus.rrfK).toBe(60)
+        expect(embStatus.indexedChunks).toBeGreaterThan(0)
+
+        // Disable pack -> hidden from search
+        const toggled = peer.setOrgPackEnabled({ packId: 'ningbo-geotech-pack', enabled: false })
+        expect(toggled.pack?.enabled).toBe(false)
+        expect(peer.search({ query: '承压水突涌' }).hits).toHaveLength(0)
+
+        // Re-enable & hot-swap via re-import
+        peer.setOrgPackEnabled({ packId: 'ningbo-geotech-pack', enabled: true })
+        const hotSwapped = await peer.importOrgPack({ archivePath: rwkbPath })
+        expect(hotSwapped.replaced).toBe(true)
+
+        // Delete pack cleanly removes pack files & SQLite rows
+        const deleted = await peer.deleteOrgPack('ningbo-geotech-pack')
+        expect(deleted.deleted).toBe(true)
+        expect(peer.listOrgPacks().packs).toHaveLength(0)
+      } finally {
+        peer.close()
+      }
+    } finally {
+      service.close()
+    }
+  })
 })

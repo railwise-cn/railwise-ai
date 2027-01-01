@@ -737,4 +737,160 @@ describe('KnowledgeHubView (Editorial Bookshelf Library)', () => {
     expect(getLocalKnowledgePageImage).toHaveBeenCalledWith(expect.objectContaining({ docId: 'lk_yinzhou_01', pageNumber: 2 }))
     expect(container.querySelector<HTMLImageElement>('[data-testid="citation-page-png"]')?.src).toContain('LOCAL_PAGE_2')
   })
+
+  it('renders .rwkb org packs strip, toggles enable/disable, triggers .rwkb import, and displays Hybrid RRF badge on semantic hits', async () => {
+    const orgPackDoc = {
+      id: 'lk_org_ningbo_01',
+      sha256: 'cafebabe5678',
+      layer: 'org_pack' as const,
+      packId: 'ningbo-metro-2026',
+      title: '宁波地铁保护区承压水突涌控制规定',
+      sourcePath: '/tmp/org-packs/ningbo-metro-2026/rules.md',
+      format: 'md' as const,
+      authorityTier: 'municipal' as const,
+      standardCode: 'NB-DT-2026',
+      regionTag: '宁波市',
+      pageCount: 1,
+      chunkCount: 4,
+      fileSize: 12_400,
+      indexedAt: '2026-12-30T08:00:00Z',
+      updatedAt: '2026-12-30T08:00:00Z',
+      warnings: []
+    }
+    let packEnabled = true
+    const buildPack = () => ({
+      packId: 'ningbo-metro-2026',
+      name: '宁波轨交地保规范包',
+      version: '2026.2',
+      organization: '宁波轨交工务中心',
+      regionTag: '宁波市',
+      defaultAuthorityTier: 'municipal' as const,
+      docCount: 1,
+      enabled: packEnabled,
+      installedAt: '2026-12-30T08:00:00Z',
+      updatedAt: '2026-12-30T08:00:00Z'
+    })
+    const stats = {
+      totalDocs: 1,
+      personalDocs: 0,
+      projectDocs: 0,
+      orgPackDocs: 1,
+      orgPackCount: 1,
+      totalChunks: 4,
+      vectorIndexedChunks: 4,
+      totalPages: 1
+    }
+
+    const listLocalKnowledgeDocs = vi.fn(async () => ({ docs: [orgPackDoc], stats }))
+    const listOrgKnowledgePacks = vi.fn(async () => ({ packs: [buildPack()], stats }))
+    const pickAndImportOrgKnowledgePack = vi.fn(async () => ({
+      cancelled: false,
+      replaced: true,
+      pack: { ...buildPack(), version: '2026.3' },
+      importedDocs: 1,
+      warnings: [],
+      stats
+    }))
+    const toggleOrgKnowledgePack = vi.fn(async ({ enabled }: { packId: string; enabled: boolean }) => {
+      packEnabled = enabled
+      return { pack: buildPack(), stats }
+    })
+    const deleteOrgKnowledgePack = vi.fn(async () => ({ deleted: true, stats: { ...stats, totalDocs: 0, orgPackDocs: 0, orgPackCount: 0 } }))
+    const searchLocalKnowledge = vi.fn(async () => ({
+      query: '基坑底板顶托失稳',
+      hits: [
+        {
+          docId: orgPackDoc.id,
+          chunkId: 'chk_org_1',
+          docTitle: orgPackDoc.title,
+          sourcePath: orgPackDoc.sourcePath,
+          format: 'md' as const,
+          layer: 'org_pack' as const,
+          packId: 'ningbo-metro-2026',
+          authorityTier: 'municipal' as const,
+          authorityRank: 2,
+          standardCode: 'NB-DT-2026',
+          regionTag: '宁波市',
+          pageNumber: 1,
+          headingPath: ['承压水突涌验算'],
+          snippet: '坑底承压水抗突涌安全系数不应小于 1.10。',
+          score: 0.032,
+          retrievalMode: 'hybrid_rrf' as const,
+          ftsRank: 1,
+          vectorRank: 1,
+          cosineSimilarity: 0.81,
+          pageImageAvailable: false
+        }
+      ],
+      authorityResolution: {
+        winning: null,
+        ranked: [],
+        hasConflict: false,
+        explanation: ''
+      }
+    }))
+
+    vi.stubGlobal('workwise', {
+      listLocalKnowledgeDocs,
+      listOrgKnowledgePacks,
+      pickAndImportOrgKnowledgePack,
+      toggleOrgKnowledgePack,
+      deleteOrgKnowledgePack,
+      searchLocalKnowledge
+    })
+
+    vi.spyOn(rendererRuntimeClient, 'runtimeRequest').mockImplementation(async (path) => {
+      if (path === '/v1/knowledge/standards') {
+        return { ok: true, status: 200, body: JSON.stringify({ catalogVersion: '2026.2', totalStandards: 24, totalClauses: 82, standards: [], supersededStandards: [] }) }
+      }
+      if (path.startsWith('/v1/knowledge/catalog')) {
+        return { ok: true, status: 200, body: JSON.stringify({ source: 'catalog', totalAllDocs: 703, totalEngineering: 493, filteredOutNoise: 210, total: 0, offset: 0, limit: 24, hasMore: false, categories: [], items: [] }) }
+      }
+      if (path.startsWith('/v1/knowledge/search')) {
+        return { ok: true, status: 200, body: JSON.stringify({ query: '基坑底板顶托失稳', publicKb: { source: 'catalog', total: 0, filteredOutNoise: 0, results: [] }, offlineStandards: { totalMatches: 0, matches: [] } }) }
+      }
+      return { ok: false, status: 404, body: '' }
+    })
+
+    await act(async () => {
+      root.render(createElement(KnowledgeHubView, { activeProjectId: '/tmp/proj-nb', onInsertToWrite: vi.fn(() => true) }))
+    })
+
+    // Switch to Local Bookshelf view where the .rwkb org pack bar is rendered
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="knowledge-tab-local"]')?.click()
+    })
+
+    const packsBar = container.querySelector('[data-testid="kb-org-packs-bar"]')
+    expect(packsBar).not.toBeNull()
+    expect(packsBar?.textContent).toContain('宁波轨交地保规范包')
+    expect(packsBar?.textContent).toContain('v2026.2')
+
+    // Click toggle button -> disables org pack
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="kb-org-pack-toggle-ningbo-metro-2026"]')?.click()
+    })
+    expect(toggleOrgKnowledgePack).toHaveBeenCalledWith({
+      packId: 'ningbo-metro-2026',
+      enabled: false,
+      projectId: '/tmp/proj-nb'
+    })
+    expect(container.querySelector('[data-testid="kb-org-pack-toggle-ningbo-metro-2026"]')?.textContent).toContain('已停用')
+
+    // Click import .rwkb button -> triggers hot-swap import
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="kb-local-import-rwkb-btn"]')?.click()
+    })
+    expect(pickAndImportOrgKnowledgePack).toHaveBeenCalledWith({ projectId: '/tmp/proj-nb' })
+
+    // Run search -> Hybrid RRF badge is rendered on the org pack hit
+    await act(async () => {
+      const topicBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+        (b) => b.textContent?.trim() === '基坑抗隆起'
+      )
+      topicBtn?.click()
+    })
+    expect(searchLocalKnowledge).toHaveBeenCalled()
+    expect(container.querySelector('[data-testid="kb-local-hit-semantic-badge"]')?.textContent).toContain('混合语义 RRF')
+  })
 })

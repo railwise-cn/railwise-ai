@@ -12,10 +12,12 @@ import {
   HardDrive,
   Layers,
   Loader2,
+  Package,
   Scale,
   Search,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Upload,
   X
 } from 'lucide-react'
@@ -27,6 +29,7 @@ import {
   type LocalKnowledgeSearchHit,
   type LocalKnowledgeSearchResult,
   type LocalKnowledgeStats,
+  type OrgKnowledgePackRecord,
   type StandardAuthorityTier
 } from '@shared/local-knowledge'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
@@ -133,7 +136,10 @@ const EMPTY_LOCAL_STATS: LocalKnowledgeStats = {
   totalDocs: 0,
   personalDocs: 0,
   projectDocs: 0,
+  orgPackDocs: 0,
+  orgPackCount: 0,
   totalChunks: 0,
+  vectorIndexedChunks: 0,
   totalPages: 0
 }
 
@@ -280,8 +286,9 @@ export function KnowledgeHubView({
   const [localSearchResult, setLocalSearchResult] = useState<LocalKnowledgeSearchResult | null>(null)
   const [searching, setSearching] = useState(false)
 
-  // Local private SQLite knowledge base state
+  // Local private SQLite knowledge base & .rwkb org pack state
   const [localDocs, setLocalDocs] = useState<LocalKnowledgeDoc[]>([])
+  const [orgPacks, setOrgPacks] = useState<OrgKnowledgePackRecord[]>([])
   const [localStats, setLocalStats] = useState<LocalKnowledgeStats>(EMPTY_LOCAL_STATS)
   const [localLoading, setLocalLoading] = useState(false)
   const [localImporting, setLocalImporting] = useState(false)
@@ -352,12 +359,18 @@ export function KnowledgeHubView({
     if (!window.workwise?.listLocalKnowledgeDocs) return
     setLocalLoading(true)
     try {
-      const res = await window.workwise.listLocalKnowledgeDocs({
-        layer: 'all',
-        projectId: activeProjectId
-      })
-      setLocalDocs(res.docs)
-      setLocalStats(res.stats)
+      const [docsRes, packsRes] = await Promise.all([
+        window.workwise.listLocalKnowledgeDocs({
+          layer: 'all',
+          projectId: activeProjectId
+        }),
+        window.workwise.listOrgKnowledgePacks
+          ? window.workwise.listOrgKnowledgePacks({ projectId: activeProjectId })
+          : Promise.resolve(null)
+      ])
+      setLocalDocs(docsRes.docs)
+      setLocalStats(docsRes.stats)
+      if (packsRes) setOrgPacks(packsRes.packs)
     } catch {
       // Keep previous list on transient error
     } finally {
@@ -766,6 +779,61 @@ export function KnowledgeHubView({
     }
   }, [activeProjectId, showNotice, zh])
 
+  const handlePickImportOrgPack = useCallback(async (): Promise<void> => {
+    if (!window.workwise?.pickAndImportOrgKnowledgePack) {
+      showNotice(zh ? '当前环境不支持 .rwkb 组织规范包导入。' : '.rwkb org pack import unavailable.')
+      return
+    }
+    setLocalImporting(true)
+    try {
+      const res = await window.workwise.pickAndImportOrgKnowledgePack({ projectId: activeProjectId })
+      if (!res.cancelled && res.pack) {
+        setLocalStats(res.stats)
+        await refreshLocalDocs()
+        showNotice(
+          res.replaced
+            ? (zh ? `已热更新组织规范包「${res.pack.name}」至 v${res.pack.version}（${res.pack.docCount} 份资料）` : `Hot-swapped org pack "${res.pack.name}" to v${res.pack.version}`)
+            : (zh ? `已导入组织规范包「${res.pack.name}」v${res.pack.version}（${res.pack.docCount} 份资料）` : `Imported org pack "${res.pack.name}" v${res.pack.version}`)
+        )
+      }
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : (zh ? '导入 .rwkb 组织规范包失败。' : 'Failed to import .rwkb org pack.'))
+    } finally {
+      setLocalImporting(false)
+    }
+  }, [activeProjectId, refreshLocalDocs, showNotice, zh])
+
+  const handleToggleOrgPack = useCallback(async (pack: OrgKnowledgePackRecord): Promise<void> => {
+    if (!window.workwise?.toggleOrgKnowledgePack) return
+    const res = await window.workwise.toggleOrgKnowledgePack({
+      packId: pack.packId,
+      enabled: !pack.enabled,
+      projectId: activeProjectId
+    })
+    if (res.pack) {
+      setLocalStats(res.stats)
+      await refreshLocalDocs()
+      showNotice(
+        res.pack.enabled
+          ? (zh ? `已启用组织规范包「${pack.name}」` : `Enabled org pack "${pack.name}"`)
+          : (zh ? `已停用组织规范包「${pack.name}」（检索时跳过，资料保留）` : `Disabled org pack "${pack.name}"`)
+      )
+    }
+  }, [activeProjectId, refreshLocalDocs, showNotice, zh])
+
+  const handleDeleteOrgPack = useCallback(async (pack: OrgKnowledgePackRecord): Promise<void> => {
+    if (!window.workwise?.deleteOrgKnowledgePack) return
+    const res = await window.workwise.deleteOrgKnowledgePack({
+      packId: pack.packId,
+      projectId: activeProjectId
+    })
+    if (res.deleted) {
+      setLocalStats(res.stats)
+      await refreshLocalDocs()
+      showNotice(zh ? `已移除组织规范包「${pack.name}」及其内置索引。` : `Removed org pack "${pack.name}".`)
+    }
+  }, [activeProjectId, refreshLocalDocs, showNotice, zh])
+
   const filteredLocalDocs = useMemo(() => {
     return localDocs.filter((doc) => {
       if (localLayerFilter !== 'all' && doc.layer !== localLayerFilter) return false
@@ -896,10 +964,22 @@ export function KnowledgeHubView({
 
   const renderLocalBook = (doc: LocalKnowledgeDoc, sizeClass = 'w-[176px]'): ReactElement => {
     const tierLabel = zh ? AUTHORITY_TIER_LABEL_ZH[doc.authorityTier] : AUTHORITY_TIER_LABEL_EN[doc.authorityTier]
-    const kicker = doc.standardCode || `${doc.format.toUpperCase()} · ${doc.layer === 'local_project' ? (zh ? '项目库' : 'Project') : (zh ? '个人库' : 'Personal')}`
+    const layerShort =
+      doc.layer === 'local_project'
+        ? (zh ? '项目库' : 'Project')
+        : doc.layer === 'org_pack'
+          ? (zh ? '组织包' : 'Org Pack')
+          : (zh ? '个人库' : 'Personal')
+    const layerLong =
+      doc.layer === 'local_project'
+        ? (zh ? '当前项目库' : 'Project KB')
+        : doc.layer === 'org_pack'
+          ? (zh ? '组织规范包' : 'Org Pack')
+          : (zh ? '个人本地库' : 'Personal KB')
+    const kicker = doc.standardCode || `${doc.format.toUpperCase()} · ${layerShort}`
     const subtitleParts = [
       doc.regionTag,
-      doc.layer === 'local_project' ? (zh ? '当前项目库' : 'Project KB') : (zh ? '个人本地库' : 'Personal KB'),
+      layerLong,
       doc.format === 'pdf' ? (zh ? `${doc.pageCount} 页 · 支持原页原图` : `${doc.pageCount} pp · PNG view`) : `${doc.chunkCount} ${zh ? '个切片' : 'chunks'}`
     ].filter(Boolean)
     return (
@@ -1297,8 +1377,22 @@ export function KnowledgeHubView({
                                     {tierLabel}
                                   </span>
                                   <span className="rounded bg-ds-subtle px-1.5 py-0.5 text-[10.5px] text-ds-muted">
-                                    {hit.layer === 'local_project' ? (zh ? '项目库' : 'Project') : (zh ? '个人库' : 'Personal')}
+                                    {hit.layer === 'local_project'
+                                      ? (zh ? '项目库' : 'Project')
+                                      : hit.layer === 'org_pack'
+                                        ? (zh ? '组织规范包' : 'Org Pack')
+                                        : (zh ? '个人库' : 'Personal')}
                                   </span>
+                                  {hit.retrievalMode === 'hybrid_rrf' || hit.retrievalMode === 'vector_only' ? (
+                                    <span
+                                      data-testid="kb-local-hit-semantic-badge"
+                                      className="rounded bg-violet-600/12 px-1.5 py-0.5 text-[10.5px] font-medium text-violet-700 dark:bg-violet-500/20 dark:text-violet-300"
+                                    >
+                                      {hit.retrievalMode === 'hybrid_rrf'
+                                        ? (zh ? '混合语义 RRF' : 'Hybrid RRF')
+                                        : (zh ? '语义召回' : 'Semantic')}
+                                    </span>
+                                  ) : null}
                                   {hit.standardCode ? (
                                     <span className="rounded bg-emerald-600/12 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
                                       {hit.standardCode}
@@ -1702,8 +1796,82 @@ export function KnowledgeHubView({
                       <FolderOpen className="h-3.5 w-3.5 text-accent" />
                       <span>{zh ? '导入文件夹' : 'Import Folder'}</span>
                     </button>
+                    <button
+                      type="button"
+                      data-testid="kb-local-import-rwkb-btn"
+                      disabled={localImporting}
+                      onClick={() => void handlePickImportOrgPack()}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"
+                    >
+                      <Package className="h-3.5 w-3.5 text-violet-500" />
+                      <span>{zh ? '导入 .rwkb 组织包' : 'Import .rwkb Pack'}</span>
+                    </button>
                   </div>
                 </div>
+
+                {/* Installed .rwkb Organization Standard Packs (hot-swap & enable/disable strip) */}
+                {orgPacks.length > 0 ? (
+                  <div
+                    data-testid="kb-org-packs-bar"
+                    className="flex flex-col gap-2 rounded-xl border border-ds-border-muted bg-ds-card p-3.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-[12.5px] font-semibold text-ds-ink">
+                        <Package className="h-3.5 w-3.5 text-violet-500" aria-hidden="true" />
+                        <span>{zh ? `已安装 .rwkb 组织规范包（${orgPacks.length} 个 · 支持同名热替换）` : `Installed .rwkb Org Packs (${orgPacks.length})`}</span>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                      {orgPacks.map((pack) => (
+                        <div
+                          key={pack.packId}
+                          data-testid={`kb-org-pack-row-${pack.packId}`}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-ds-border-muted bg-ds-main/70 px-3 py-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="truncate text-[12.5px] font-semibold text-ds-ink">{pack.name}</span>
+                              <span className="rounded bg-violet-600/12 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-violet-700 dark:bg-violet-500/20 dark:text-violet-300">
+                                v{pack.version}
+                              </span>
+                              {pack.regionTag ? (
+                                <span className="rounded bg-amber-600/12 px-1.5 py-0.5 text-[10px] text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                                  {pack.regionTag}
+                                </span>
+                              ) : null}
+                            </div>
+                            <div className="mt-0.5 truncate text-[11px] text-ds-muted">
+                              {[pack.organization, zh ? `${pack.docCount} 份文档` : `${pack.docCount} docs`].filter(Boolean).join(' · ')}
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              data-testid={`kb-org-pack-toggle-${pack.packId}`}
+                              onClick={() => void handleToggleOrgPack(pack)}
+                              className={`h-7 rounded-md px-2 text-[11px] font-medium transition ${
+                                pack.enabled
+                                  ? 'bg-emerald-600/15 text-emerald-700 hover:bg-emerald-600/25 dark:bg-emerald-500/20 dark:text-emerald-300'
+                                  : 'border border-ds-border bg-ds-card text-ds-muted hover:text-ds-ink'
+                              }`}
+                            >
+                              {pack.enabled ? (zh ? '已启用' : 'Enabled') : (zh ? '已停用' : 'Disabled')}
+                            </button>
+                            <button
+                              type="button"
+                              data-testid={`kb-org-pack-delete-${pack.packId}`}
+                              onClick={() => void handleDeleteOrgPack(pack)}
+                              aria-label={zh ? `移除组织规范包 ${pack.name}` : `Remove ${pack.name}`}
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-ds-border bg-ds-card text-ds-muted transition hover:border-red-300 hover:text-red-600"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
 
                 {/* Layer & Authority Tier Filter Bar */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1711,7 +1879,8 @@ export function KnowledgeHubView({
                     {([
                       ['all', zh ? `全部本地 (${localStats.totalDocs})` : `All (${localStats.totalDocs})`],
                       ['local_personal', zh ? `个人库 (${localStats.personalDocs})` : `Personal (${localStats.personalDocs})`],
-                      ['local_project', zh ? `当前项目库 (${localStats.projectDocs})` : `Project (${localStats.projectDocs})`]
+                      ['local_project', zh ? `当前项目库 (${localStats.projectDocs})` : `Project (${localStats.projectDocs})`],
+                      ['org_pack', zh ? `组织规范包 (${localStats.orgPackDocs ?? 0})` : `Org Packs (${localStats.orgPackDocs ?? 0})`]
                     ] as Array<[LocalLayerFilter, string]>).map(([id, label]) => (
                       <button
                         key={id}

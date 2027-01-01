@@ -2351,7 +2351,7 @@ export const providerConnectionTestPayloadSchema = z.object({
   timeoutMs: z.number().int().min(500).max(30_000).optional()
 }).strict()
 
-export const localKnowledgeLayerSchema = z.enum(['local_personal', 'local_project'])
+export const localKnowledgeLayerSchema = z.enum(['local_personal', 'local_project', 'org_pack'])
 export const localKnowledgeAuthorityTierSchema = z.enum([
   'district',
   'municipal',
@@ -2361,7 +2361,7 @@ export const localKnowledgeAuthorityTierSchema = z.enum([
 ])
 
 export const localKnowledgeListPayloadSchema = z.object({
-  layer: z.enum(['all', 'local_personal', 'local_project']).optional(),
+  layer: z.enum(['all', 'local_personal', 'local_project', 'org_pack']).optional(),
   projectId: optionalTrimmedString(MAX_ID_LENGTH),
   authorityTier: localKnowledgeAuthorityTierSchema.optional()
 }).strict()
@@ -2399,7 +2399,7 @@ export const localKnowledgeDeletePayloadSchema = z.object({
 
 export const localKnowledgeSearchPayloadSchema = z.object({
   query: trimmedString(500),
-  layer: z.enum(['all', 'local_personal', 'local_project']).optional(),
+  layer: z.enum(['all', 'local_personal', 'local_project', 'org_pack']).optional(),
   projectId: optionalTrimmedString(MAX_ID_LENGTH),
   projectRegion: optionalTrimmedString(128),
   authorityTier: localKnowledgeAuthorityTierSchema.optional(),
@@ -2417,4 +2417,36 @@ export const localKnowledgePageImagePayloadSchema = z.object({
   docId: trimmedString(MAX_ID_LENGTH),
   pageNumber: z.number().int().min(1).max(10_000),
   scale: z.number().min(0.75).max(2.5).optional()
+}).strict()
+
+export const orgPackListPayloadSchema = z.object({
+  projectId: optionalTrimmedString(MAX_ID_LENGTH)
+}).strict()
+
+export const orgPackImportPayloadSchema = z.object({
+  archivePath: trimmedString(MAX_PATH_LENGTH),
+  projectId: optionalTrimmedString(MAX_ID_LENGTH)
+}).strict()
+
+export const orgPackTogglePayloadSchema = z.object({
+  packId: trimmedString(128),
+  enabled: z.boolean(),
+  projectId: optionalTrimmedString(MAX_ID_LENGTH)
+}).strict()
+
+export const orgPackDeletePayloadSchema = z.object({
+  packId: trimmedString(128),
+  projectId: optionalTrimmedString(MAX_ID_LENGTH)
+}).strict()
+
+export const orgPackExportPayloadSchema = z.object({
+  packId: trimmedString(128),
+  name: trimmedString(200),
+  version: trimmedString(64),
+  organization: optionalTrimmedString(200),
+  description: z.string().trim().max(1_000).optional(),
+  defaultAuthorityTier: localKnowledgeAuthorityTierSchema.optional(),
+  regionTag: optionalTrimmedString(128),
+  docIds: z.array(trimmedString(MAX_ID_LENGTH)).min(1).max(500),
+  outputPath: trimmedString(MAX_PATH_LENGTH)
 }).strict()

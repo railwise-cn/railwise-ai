@@ -2,12 +2,17 @@ import type { WorkspaceMigrationReport, WorkspaceImportRequest, WorkspaceImportR
 import type {
   LocalKnowledgeDoc,
   LocalKnowledgeDocChunksResult,
+  LocalKnowledgeEmbeddingStatus,
   LocalKnowledgeImportResult,
   LocalKnowledgeLayer,
   LocalKnowledgeListResult,
   LocalKnowledgePageImageResult,
   LocalKnowledgeSearchResult,
   LocalKnowledgeStats,
+  OrgKnowledgePackExportResult,
+  OrgKnowledgePackImportResult,
+  OrgKnowledgePackListResult,
+  OrgKnowledgePackRecord,
   StandardAuthorityTier
 } from './local-knowledge'
 import type { ManagedDwsResult, ManagedDwsTaskAccessResult } from './managed-dws'
@@ -878,6 +883,30 @@ export type WorkWiseApi = {
     pageNumber: number
     scale?: number
   }) => Promise<LocalKnowledgePageImageResult>
+  getLocalKnowledgeEmbeddingStatus: () => Promise<LocalKnowledgeEmbeddingStatus>
+  listOrgKnowledgePacks: (payload?: { projectId?: string }) => Promise<OrgKnowledgePackListResult>
+  pickAndImportOrgKnowledgePack: (payload?: { projectId?: string }) => Promise<OrgKnowledgePackImportResult>
+  importOrgKnowledgePack: (payload: { archivePath: string; projectId?: string }) => Promise<OrgKnowledgePackImportResult>
+  toggleOrgKnowledgePack: (payload: {
+    packId: string
+    enabled: boolean
+    projectId?: string
+  }) => Promise<{ pack: OrgKnowledgePackRecord | null; stats: LocalKnowledgeStats }>
+  deleteOrgKnowledgePack: (payload: {
+    packId: string
+    projectId?: string
+  }) => Promise<{ deleted: boolean; stats: LocalKnowledgeStats }>
+  exportOrgKnowledgePack: (payload: {
+    packId: string
+    name: string
+    version: string
+    organization?: string
+    description?: string
+    defaultAuthorityTier?: StandardAuthorityTier
+    regionTag?: string
+    docIds: string[]
+    outputPath: string
+  }) => Promise<OrgKnowledgePackExportResult>
   exportWriteDocument: (payload: WriteExportPayload) => Promise<WriteExportResult>
   buildWriteExportPreviewHtml: (
     payload: WriteExportPreviewHtmlPayload

@@ -509,6 +509,13 @@ const baseApi = {
   searchLocalKnowledge: (payload) => ipcRenderer.invoke('knowledge:local:search', payload),
   getLocalKnowledgeDocChunks: (payload) => ipcRenderer.invoke('knowledge:local:doc-chunks', payload),
   getLocalKnowledgePageImage: (payload) => ipcRenderer.invoke('knowledge:local:page-image', payload),
+  getLocalKnowledgeEmbeddingStatus: () => ipcRenderer.invoke('knowledge:local:embedding:status'),
+  listOrgKnowledgePacks: (payload) => ipcRenderer.invoke('knowledge:local:org-packs:list', payload ?? {}),
+  pickAndImportOrgKnowledgePack: (payload) => ipcRenderer.invoke('knowledge:local:org-packs:pick-import', payload ?? {}),
+  importOrgKnowledgePack: (payload) => ipcRenderer.invoke('knowledge:local:org-packs:import', payload),
+  toggleOrgKnowledgePack: (payload) => ipcRenderer.invoke('knowledge:local:org-packs:toggle', payload),
+  deleteOrgKnowledgePack: (payload) => ipcRenderer.invoke('knowledge:local:org-packs:delete', payload),
+  exportOrgKnowledgePack: (payload) => ipcRenderer.invoke('knowledge:local:org-packs:export', payload),
   startSse: (threadId, sinceSeq, streamId) =>
     ipcRenderer.invoke('runtime:sse:start', { threadId, sinceSeq, streamId }),
   stopSse: (streamId) => ipcRenderer.invoke('runtime:sse:stop', streamId),
