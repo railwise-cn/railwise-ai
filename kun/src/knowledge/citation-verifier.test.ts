@@ -98,15 +98,31 @@ describe('citation-verifier', () => {
     expect(tools.map((t) => t.name)).toEqual([
       'kb_search',
       'kb_read_public_doc',
+      'kb_read_local_page',
+      'kb_resolve_authority',
       'kb_verify_citations',
       'kb_list_offline_standards'
     ])
 
     const searchTool = tools.find((t) => t.name === 'kb_search')!
     const res = await searchTool.execute({ query: '基坑 抗隆起' }, { threadId: 't1', turnId: 'u1' } as never)
-    const out = res.output as { publicKb: { results: unknown[] }; offlineStandards: { totalMatches: number } }
+    const out = res.output as { publicKb: { results: unknown[] }; offlineStandards: { totalMatches: number }; authorityResolution?: { winning: { standardCode?: string } | null } }
     expect(out.publicKb.results.length).toBe(1)
     expect(out.offlineStandards.totalMatches).toBeGreaterThan(0)
+    expect(out.authorityResolution?.winning).toBeTruthy()
+
+    const resolveTool = tools.find((t) => t.name === 'kb_resolve_authority')!
+    const resolved = await resolveTool.execute(
+      {
+        projectRegion: '浙江',
+        candidates: [
+          { id: 'nat', title: '建筑基坑工程监测技术标准', standardCode: 'GB 50497-2019', authorityTier: 'national', regionTag: '全国', status: 'active', sourceLayer: 'public_kb', numericLimit: 20, unit: 'mm' },
+          { id: 'prov', title: '浙江省轨交保护监测规程', standardCode: 'DB33/T 1139-2017', authorityTier: 'provincial', regionTag: '浙江', status: 'active', sourceLayer: 'local_personal', numericLimit: 10, unit: 'mm' }
+        ]
+      },
+      { threadId: 't1', turnId: 'u1' } as never
+    )
+    expect((resolved.output as { winning: { id: string } }).winning.id).toBe('prov')
   })
 
   it('marks unindexed clauses on verified active standards softly instead of false-positive fabricated alarms', () => {

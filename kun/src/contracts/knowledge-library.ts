@@ -151,3 +151,100 @@ export const CitationAuditReportV1 = z.object({
   items: z.array(CitationCheckItemV1)
 })
 export type CitationAuditReportV1 = z.infer<typeof CitationAuditReportV1>
+
+export const LocalKnowledgeFormatV1 = z.enum(['pdf', 'md', 'txt', 'docx'])
+export type LocalKnowledgeFormatV1 = z.infer<typeof LocalKnowledgeFormatV1>
+
+export const LocalKnowledgeLayerV1 = z.enum(['local_personal', 'local_project'])
+export type LocalKnowledgeLayerV1 = z.infer<typeof LocalKnowledgeLayerV1>
+
+export const LocalKnowledgeDocV1 = z.object({
+  id: z.string().min(1),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  layer: LocalKnowledgeLayerV1,
+  projectId: z.string().optional(),
+  title: z.string().min(1),
+  sourcePath: z.string().min(1),
+  format: LocalKnowledgeFormatV1,
+  authorityTier: StandardAuthorityTierV1,
+  standardCode: z.string().optional(),
+  regionTag: z.string().optional(),
+  pageCount: z.number().int().nonnegative(),
+  chunkCount: z.number().int().nonnegative(),
+  fileSize: z.number().int().nonnegative(),
+  indexedAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+  warnings: z.array(z.string()).default([])
+})
+export type LocalKnowledgeDocV1 = z.infer<typeof LocalKnowledgeDocV1>
+
+export const LocalKnowledgeChunkV1 = z.object({
+  id: z.string().min(1),
+  docId: z.string().min(1),
+  chunkIndex: z.number().int().nonnegative(),
+  pageNumber: z.number().int().positive().optional(),
+  headingPath: z.array(z.string()).default([]),
+  content: z.string(),
+  charOffset: z.number().int().nonnegative()
+})
+export type LocalKnowledgeChunkV1 = z.infer<typeof LocalKnowledgeChunkV1>
+
+export const LocalKnowledgeSearchHitV1 = z.object({
+  docId: z.string().min(1),
+  chunkId: z.string().min(1),
+  docTitle: z.string().min(1),
+  sourcePath: z.string().min(1),
+  format: LocalKnowledgeFormatV1,
+  layer: LocalKnowledgeLayerV1,
+  projectId: z.string().optional(),
+  authorityTier: StandardAuthorityTierV1,
+  authorityRank: z.number().int().min(1).max(5),
+  standardCode: z.string().optional(),
+  regionTag: z.string().optional(),
+  pageNumber: z.number().int().positive().optional(),
+  headingPath: z.array(z.string()).default([]),
+  snippet: z.string(),
+  score: z.number(),
+  pageImageAvailable: z.boolean()
+})
+export type LocalKnowledgeSearchHitV1 = z.infer<typeof LocalKnowledgeSearchHitV1>
+
+export const LocalKnowledgeStatsV1 = z.object({
+  totalDocs: z.number().int().nonnegative(),
+  personalDocs: z.number().int().nonnegative(),
+  projectDocs: z.number().int().nonnegative(),
+  totalChunks: z.number().int().nonnegative(),
+  totalPages: z.number().int().nonnegative()
+})
+export type LocalKnowledgeStatsV1 = z.infer<typeof LocalKnowledgeStatsV1>
+
+export const AuthorityCandidateV1 = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  standardCode: z.string().optional(),
+  authorityTier: StandardAuthorityTierV1,
+  regionTag: z.string().optional(),
+  status: z.enum(['active', 'superseded']).default('active'),
+  sourceLayer: KnowledgeSourceLayerV1,
+  numericLimit: z.number().optional(),
+  unit: z.string().optional(),
+  summary: z.string().optional()
+})
+export type AuthorityCandidateV1 = z.infer<typeof AuthorityCandidateV1>
+
+export const AuthorityResolvedItemV1 = AuthorityCandidateV1.extend({
+  authorityRank: z.number().int().min(1).max(5),
+  regionMatch: z.enum(['matched', 'national', 'unspecified', 'mismatched']),
+  selected: z.boolean(),
+  reason: z.string()
+})
+export type AuthorityResolvedItemV1 = z.infer<typeof AuthorityResolvedItemV1>
+
+export const AuthorityConflictResolutionV1 = z.object({
+  projectRegion: z.string().optional(),
+  winning: AuthorityResolvedItemV1.nullable(),
+  ranked: z.array(AuthorityResolvedItemV1),
+  hasConflict: z.boolean(),
+  explanation: z.string()
+})
+export type AuthorityConflictResolutionV1 = z.infer<typeof AuthorityConflictResolutionV1>

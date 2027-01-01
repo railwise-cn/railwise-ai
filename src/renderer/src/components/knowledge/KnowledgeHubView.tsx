@@ -1,24 +1,43 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   ArrowLeft,
   BookOpen,
   Compass,
+  FileImage,
+  FileText,
+  FolderOpen,
+  FolderUp,
   Globe,
+  HardDrive,
   Layers,
   Loader2,
+  Scale,
   Search,
   ShieldCheck,
   Sparkles,
+  Upload,
   X
 } from 'lucide-react'
+import {
+  AUTHORITY_TIER_LABEL_ZH,
+  type LocalKnowledgeDoc,
+  type LocalKnowledgeImportResult,
+  type LocalKnowledgeLayer,
+  type LocalKnowledgeSearchHit,
+  type LocalKnowledgeSearchResult,
+  type LocalKnowledgeStats,
+  type StandardAuthorityTier
+} from '@shared/local-knowledge'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
 import { SidebarTitlebarToggleButton } from '../sidebar/SidebarPrimitives'
 import { PublicKbDocDrawer, type PublicKbDocRequest } from './PublicKbDocDrawer'
 import { KnowledgeAssistantSidebar, type KnowledgeQaContext } from './KnowledgeAssistantSidebar'
+import { CitationPageDrawer } from './CitationPageDrawer'
 import {
   BookCoverCard,
   BookshelfRow,
+  paletteForAuthorityTier,
   paletteForStandard,
   paletteForWikiCategory,
   standardBucketFor,
@@ -90,8 +109,33 @@ type KnowledgeSearchResponse = {
   }
 }
 
-type HubTab = 'all' | 'standards' | 'wiki'
+type HubTab = 'all' | 'local' | 'standards' | 'wiki'
 type CategoryBucket = 'all' | 'geotech' | 'monitoring' | 'survey' | 'local'
+type LocalLayerFilter = 'all' | LocalKnowledgeLayer
+type LocalTierFilter = 'all' | StandardAuthorityTier
+
+type ActiveCitationRequest = {
+  doc: LocalKnowledgeDoc
+  initialPage?: number
+  initialViewMode?: 'image' | 'text'
+  highlightQuery?: string
+}
+
+const AUTHORITY_TIER_LABEL_EN: Record<StandardAuthorityTier, string> = {
+  district: 'District Rule',
+  municipal: 'Municipal Code',
+  provincial: 'Provincial Std',
+  national: 'National / Industry',
+  internal: 'Internal Manual'
+}
+
+const EMPTY_LOCAL_STATS: LocalKnowledgeStats = {
+  totalDocs: 0,
+  personalDocs: 0,
+  projectDocs: 0,
+  totalChunks: 0,
+  totalPages: 0
+}
 
 const QUICK_TOPICS_ZH = ['基坑抗隆起', '地保监测控制值', 'CPIII 精测网', '盾构穿越快报', '边坡毕肖普', '上海软土基坑'] as const
 const QUICK_TOPICS_EN = ['Foundation pit heave', 'Metro protection monitoring', 'CPIII control network', 'Shield crossing', 'Slope Bishop', 'Shanghai soft clay'] as const
@@ -212,12 +256,14 @@ function BookSkeletonCard({ className = 'w-[176px]' }: { className?: string }): 
 export function KnowledgeHubView({
   leftSidebarCollapsed,
   onToggleLeftSidebar,
+  activeProjectId,
   onAskInChat,
   onOpenChatThread,
   onInsertToWrite
 }: {
   leftSidebarCollapsed?: boolean
   onToggleLeftSidebar?: () => void
+  activeProjectId?: string
   onAskInChat?: (prompt: string) => void
   onOpenChatThread?: (threadId: string) => void
   onInsertToWrite: (markdown: string, title?: string) => boolean | Promise<boolean>
@@ -231,7 +277,18 @@ export function KnowledgeHubView({
   const [catalog, setCatalog] = useState<StandardsCatalogResponse | null>(() => cachedStandardsCatalog)
   const [catalogLoading, setCatalogLoading] = useState(() => cachedStandardsCatalog === null)
   const [searchResult, setSearchResult] = useState<KnowledgeSearchResponse | null>(null)
+  const [localSearchResult, setLocalSearchResult] = useState<LocalKnowledgeSearchResult | null>(null)
   const [searching, setSearching] = useState(false)
+
+  // Local private SQLite knowledge base state
+  const [localDocs, setLocalDocs] = useState<LocalKnowledgeDoc[]>([])
+  const [localStats, setLocalStats] = useState<LocalKnowledgeStats>(EMPTY_LOCAL_STATS)
+  const [localLoading, setLocalLoading] = useState(false)
+  const [localImporting, setLocalImporting] = useState(false)
+  const [localLayerFilter, setLocalLayerFilter] = useState<LocalLayerFilter>('all')
+  const [localTierFilter, setLocalTierFilter] = useState<LocalTierFilter>('all')
+  const [dragOverLocal, setDragOverLocal] = useState(false)
+  const [activeCitation, setActiveCitation] = useState<ActiveCitationRequest | null>(null)
 
   // Official Wiki catalog & pagination state
   const [featuredWiki, setFeaturedWiki] = useState<PublicKbCatalogItem[]>(() => cachedFeaturedWiki ?? [])
@@ -284,11 +341,33 @@ export function KnowledgeHubView({
   const openKnowledgeQa = useCallback((ctx: KnowledgeQaContext | null, initialPrompt: string) => {
     setActiveDoc(null)
     setActiveStandard(null)
+    setActiveCitation(null)
     setQaContext(ctx)
     setQaDraft(initialPrompt)
     setQaOpen(true)
     setQaFocusNonce((n) => n + 1)
   }, [])
+
+  const refreshLocalDocs = useCallback(async () => {
+    if (!window.workwise?.listLocalKnowledgeDocs) return
+    setLocalLoading(true)
+    try {
+      const res = await window.workwise.listLocalKnowledgeDocs({
+        layer: 'all',
+        projectId: activeProjectId
+      })
+      setLocalDocs(res.docs)
+      setLocalStats(res.stats)
+    } catch {
+      // Keep previous list on transient error
+    } finally {
+      setLocalLoading(false)
+    }
+  }, [activeProjectId])
+
+  useEffect(() => {
+    void refreshLocalDocs()
+  }, [refreshLocalDocs])
 
   const scrollToTop = useCallback(() => {
     scrollAreaRef.current?.scrollTo({ top: 0, behavior: 'auto' })
@@ -305,6 +384,7 @@ export function KnowledgeHubView({
   const returnToShelves = useCallback(() => {
     setQuery('')
     setSearchResult(null)
+    setLocalSearchResult(null)
     setWikiSelectedCategory('all')
     setTab('all')
     scrollToTop()
@@ -541,29 +621,46 @@ export function KnowledgeHubView({
     const nonce = ++searchNonceRef.current
     if (!trimmed) {
       setSearchResult(null)
+      setLocalSearchResult(null)
       setSearching(false)
       return
     }
     setSearching(true)
     try {
       const path = `/v1/knowledge/search?q=${encodeURIComponent(trimmed)}&limit=16&domain=engineering${reviewedOnly ? '&onlyReviewed=true' : ''}`
-      const res = await rendererRuntimeClient.runtimeRequest(path, 'GET')
+      const [remoteRes, localRes] = await Promise.allSettled([
+        rendererRuntimeClient.runtimeRequest(path, 'GET'),
+        window.workwise?.searchLocalKnowledge
+          ? window.workwise.searchLocalKnowledge({
+              query: trimmed,
+              layer: 'all',
+              projectId: activeProjectId,
+              limit: 12
+            })
+          : Promise.resolve(null)
+      ])
       if (nonce !== searchNonceRef.current) return
-      if (res.ok) {
-        setSearchResult(JSON.parse(res.body) as KnowledgeSearchResponse)
+      if (remoteRes.status === 'fulfilled' && remoteRes.value.ok) {
+        setSearchResult(JSON.parse(remoteRes.value.body) as KnowledgeSearchResponse)
+      }
+      if (localRes.status === 'fulfilled' && localRes.value) {
+        setLocalSearchResult(localRes.value)
+      } else {
+        setLocalSearchResult(null)
       }
     } catch {
       // Offline mode still preserves local standards browsing
     } finally {
       if (nonce === searchNonceRef.current) setSearching(false)
     }
-  }, [])
+  }, [activeProjectId])
 
   // Debounced live search
   useEffect(() => {
     const trimmed = query.trim()
     if (!trimmed) {
       setSearchResult(null)
+      setLocalSearchResult(null)
       setSearching(false)
       return
     }
@@ -573,10 +670,155 @@ export function KnowledgeHubView({
     return () => window.clearTimeout(timer)
   }, [onlyReviewed, query, runSearch])
 
-  const showNotice = (msg: string): void => {
+  const showNotice = useCallback((msg: string): void => {
     setNotice(msg)
-    window.setTimeout(() => setNotice((cur) => (cur === msg ? null : cur)), 3_000)
-  }
+    window.setTimeout(() => setNotice((cur) => (cur === msg ? null : cur)), 3_500)
+  }, [])
+
+  const targetImportLayer: LocalKnowledgeLayer =
+    localLayerFilter === 'local_project' && activeProjectId ? 'local_project' : 'local_personal'
+
+  const reportImportOutcome = useCallback((res: LocalKnowledgeImportResult): void => {
+    if (res.cancelled) return
+    const parts: string[] = []
+    if (res.imported.length > 0) {
+      parts.push(zh ? `已导入 ${res.imported.length} 份资料` : `Imported ${res.imported.length} doc(s)`)
+    }
+    if (res.deduplicated.length > 0) {
+      parts.push(zh ? `跳过 ${res.deduplicated.length} 份重复文件` : `${res.deduplicated.length} duplicate(s) skipped`)
+    }
+    if (res.errors.length > 0) {
+      parts.push(zh ? `${res.errors.length} 份导入失败` : `${res.errors.length} failed`)
+    }
+    if (parts.length > 0) {
+      showNotice(parts.join(' · '))
+    } else if (res.skipped.length > 0) {
+      showNotice(zh ? '所选文件不包含支持的格式（PDF / MD / TXT / DOCX）。' : 'No supported files found (PDF/MD/TXT/DOCX).')
+    }
+  }, [showNotice, zh])
+
+  const handlePickImportLocal = useCallback(async (allowFolders: boolean): Promise<void> => {
+    if (!window.workwise?.pickAndImportLocalKnowledge) {
+      showNotice(zh ? '当前环境不支持本地文件导入。' : 'Local file import is unavailable in this environment.')
+      return
+    }
+    setLocalImporting(true)
+    try {
+      const res = await window.workwise.pickAndImportLocalKnowledge({
+        layer: targetImportLayer,
+        projectId: targetImportLayer === 'local_project' ? activeProjectId : undefined,
+        allowFolders
+      })
+      reportImportOutcome(res)
+      if (!res.cancelled) {
+        setLocalStats(res.stats)
+        await refreshLocalDocs()
+      }
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : (zh ? '导入本地资料失败。' : 'Failed to import local documents.'))
+    } finally {
+      setLocalImporting(false)
+    }
+  }, [activeProjectId, refreshLocalDocs, reportImportOutcome, showNotice, targetImportLayer, zh])
+
+  const handleDropLocalFiles = useCallback(async (event: ReactDragEvent<HTMLElement>): Promise<void> => {
+    event.preventDefault()
+    setDragOverLocal(false)
+    if (!window.workwise?.importLocalKnowledgeFiles) return
+    const droppedFiles = Array.from(event.dataTransfer?.files ?? [])
+    const paths = droppedFiles
+      .map((file) => {
+        try {
+          return window.workwise?.getPathForFile?.(file) || ''
+        } catch {
+          return ''
+        }
+      })
+      .filter((p) => p.length > 0)
+    if (paths.length === 0) return
+    setLocalImporting(true)
+    try {
+      const res = await window.workwise.importLocalKnowledgeFiles({
+        paths,
+        layer: targetImportLayer,
+        projectId: targetImportLayer === 'local_project' ? activeProjectId : undefined
+      })
+      reportImportOutcome(res)
+      setLocalStats(res.stats)
+      await refreshLocalDocs()
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : (zh ? '拖拽导入失败。' : 'Drag-and-drop import failed.'))
+    } finally {
+      setLocalImporting(false)
+    }
+  }, [activeProjectId, refreshLocalDocs, reportImportOutcome, showNotice, targetImportLayer, zh])
+
+  const handleDeleteLocalDoc = useCallback(async (doc: LocalKnowledgeDoc): Promise<void> => {
+    if (!window.workwise?.deleteLocalKnowledgeDoc) return
+    const res = await window.workwise.deleteLocalKnowledgeDoc({
+      docId: doc.id,
+      projectId: activeProjectId
+    })
+    if (res.deleted) {
+      setLocalDocs((prev) => prev.filter((item) => item.id !== doc.id))
+      setLocalStats(res.stats)
+      showNotice(zh ? `已从本地知识库移出《${doc.title}》（原文件未删除）。` : `Removed "${doc.title}" from local KB.`)
+    }
+  }, [activeProjectId, showNotice, zh])
+
+  const filteredLocalDocs = useMemo(() => {
+    return localDocs.filter((doc) => {
+      if (localLayerFilter !== 'all' && doc.layer !== localLayerFilter) return false
+      if (localTierFilter !== 'all' && doc.authorityTier !== localTierFilter) return false
+      return true
+    })
+  }, [localDocs, localLayerFilter, localTierFilter])
+
+  const localSearchHits = useMemo(() => localSearchResult?.hits ?? [], [localSearchResult])
+
+  const askAboutLocalDoc = useCallback((doc: LocalKnowledgeDoc, pageNumber?: number, excerpt?: string): void => {
+    const tierText = zh ? AUTHORITY_TIER_LABEL_ZH[doc.authorityTier] : AUTHORITY_TIER_LABEL_EN[doc.authorityTier]
+    const pageLabel = doc.format === 'pdf' && pageNumber ? (zh ? `第 ${pageNumber} 页` : `p. ${pageNumber}`) : doc.format.toUpperCase()
+    openKnowledgeQa(
+      {
+        kind: 'local',
+        title: doc.title,
+        subtitle: [tierText, doc.regionTag, doc.standardCode, pageLabel].filter(Boolean).join(' · '),
+        excerpt: excerpt?.slice(0, 800)
+      },
+      zh
+        ? `请结合我本地知识库中的《${doc.title}》（${[tierText, doc.standardCode, pageLabel].filter(Boolean).join('，')}），解析其中的关键控制指标与工程应用要点。`
+        : `Please analyze the key technical controls from my local document "${doc.title}" (${pageLabel}).`
+    )
+  }, [openKnowledgeQa, zh])
+
+  const openCitationFromHit = useCallback((hit: LocalKnowledgeSearchHit): void => {
+    const existing = localDocs.find((d) => d.id === hit.docId)
+    const fallbackDoc: LocalKnowledgeDoc = existing ?? {
+      id: hit.docId,
+      sha256: '',
+      layer: hit.layer,
+      projectId: hit.projectId,
+      title: hit.docTitle,
+      sourcePath: hit.sourcePath,
+      format: hit.format,
+      authorityTier: hit.authorityTier,
+      standardCode: hit.standardCode,
+      regionTag: hit.regionTag,
+      pageCount: Math.max(1, hit.pageNumber ?? 1),
+      chunkCount: 1,
+      fileSize: 0,
+      indexedAt: '',
+      updatedAt: '',
+      warnings: []
+    }
+    setActiveCitation({
+      doc: fallbackDoc,
+      initialPage: hit.pageNumber ?? 1,
+      initialViewMode: hit.pageImageAvailable ? 'image' : 'text',
+      highlightQuery: query.trim()
+    })
+  }, [localDocs, query])
 
   const handleInsertMarkdown = (markdown: string, title?: string): void => {
     void Promise.resolve(onInsertToWrite(markdown, title)).then((inserted) => {
@@ -649,6 +891,34 @@ export function KnowledgeHubView({
       zh
         ? `请结合 RailWise 官方知识库条目《${item.title}》（${item.url}），为我详细解读其中的关键技术要求与现场应用要点。`
         : `Please explain the key engineering requirements from RailWise KB doc "${item.title}" (${item.url}).`
+    )
+  }
+
+  const renderLocalBook = (doc: LocalKnowledgeDoc, sizeClass = 'w-[176px]'): ReactElement => {
+    const tierLabel = zh ? AUTHORITY_TIER_LABEL_ZH[doc.authorityTier] : AUTHORITY_TIER_LABEL_EN[doc.authorityTier]
+    const kicker = doc.standardCode || `${doc.format.toUpperCase()} · ${doc.layer === 'local_project' ? (zh ? '项目库' : 'Project') : (zh ? '个人库' : 'Personal')}`
+    const subtitleParts = [
+      doc.regionTag,
+      doc.layer === 'local_project' ? (zh ? '当前项目库' : 'Project KB') : (zh ? '个人本地库' : 'Personal KB'),
+      doc.format === 'pdf' ? (zh ? `${doc.pageCount} 页 · 支持原页原图` : `${doc.pageCount} pp · PNG view`) : `${doc.chunkCount} ${zh ? '个切片' : 'chunks'}`
+    ].filter(Boolean)
+    return (
+      <BookCoverCard
+        key={doc.id}
+        testId={`kb-local-card-${doc.id}`}
+        palette={paletteForAuthorityTier(doc.authorityTier)}
+        kicker={kicker}
+        title={doc.title}
+        subtitle={subtitleParts.join(' · ')}
+        footerLeft={tierLabel}
+        footerBadge={doc.format === 'pdf' ? `P.${doc.pageCount}` : doc.format.toUpperCase()}
+        askLabel={zh ? '提问' : 'Ask'}
+        onOpen={() => setActiveCitation({ doc, initialPage: 1, initialViewMode: doc.format === 'pdf' ? 'image' : 'text' })}
+        onAsk={() => askAboutLocalDoc(doc, 1)}
+        askTestId={`kb-local-ask-${doc.id}`}
+        askAriaLabel={`${zh ? '带此本地资料提问' : 'Ask about local doc'}: ${doc.title}`}
+        className={sizeClass}
+      />
     )
   }
 
@@ -743,8 +1013,8 @@ export function KnowledgeHubView({
             </h1>
             <span className="hidden shrink-0 rounded-md bg-emerald-600/12 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300 lg:inline-flex">
               {zh
-                ? `${catalog?.totalStandards ?? 24} 部离线规范 · ${wikiCountBadge} 篇工程百科`
-                : `${catalog?.totalStandards ?? 24} Offline Standards · ${wikiCountBadge} Wiki Docs`}
+                ? `${localStats.totalDocs > 0 ? `${localStats.totalDocs} 份本地 · ` : ''}${catalog?.totalStandards ?? 24} 部离线规范 · ${wikiCountBadge} 篇工程百科`
+                : `${localStats.totalDocs > 0 ? `${localStats.totalDocs} Local · ` : ''}${catalog?.totalStandards ?? 24} Offline Standards · ${wikiCountBadge} Wiki Docs`}
             </span>
           </div>
 
@@ -756,6 +1026,7 @@ export function KnowledgeHubView({
             >
               {([
                 ['all', zh ? '书架总览' : 'Bookshelves'],
+                ['local', zh ? `本地资料 (${localStats.totalDocs})` : `Local (${localStats.totalDocs})`],
                 ['standards', zh ? `离线规范 (${catalog?.totalStandards ?? 24})` : `Standards (${catalog?.totalStandards ?? 24})`],
                 ['wiki', zh ? `官方百科 (${wikiCountBadge})` : `Public Wiki (${wikiCountBadge})`]
               ] as Array<[HubTab, string]>).map(([id, label]) => (
@@ -953,6 +1224,143 @@ export function KnowledgeHubView({
                   )
                 })() : null}
 
+                {/* 5-Tier Authority Resolution Banner across Local + Offline Standards */}
+                {(() => {
+                  const winning = localSearchResult?.authorityResolution?.winning
+                  if (!winning) return null
+                  const localMulti =
+                    Boolean(localSearchResult?.authorityResolution?.hasConflict) ||
+                    (localSearchResult?.authorityResolution?.ranked.length ?? 0) >= 2
+                  const outranksOffline =
+                    filteredStandards.length > 0 &&
+                    (winning.authorityTier === 'district' ||
+                      winning.authorityTier === 'municipal' ||
+                      winning.authorityTier === 'provincial')
+                  if (!localMulti && !outranksOffline) return null
+                  const detailText = localMulti
+                    ? localSearchResult?.authorityResolution?.explanation
+                    : zh
+                      ? `本条本地${AUTHORITY_TIER_LABEL_ZH[winning.authorityTier]}效力高于同步命中的 ${filteredStandards.length} 部离线国标/行标，工程取值优先按此执行。`
+                      : `This local ${AUTHORITY_TIER_LABEL_EN[winning.authorityTier]} takes precedence over ${filteredStandards.length} matched offline national/regional baseline standard(s).`
+                  return (
+                    <div
+                      data-testid="kb-authority-resolution-banner"
+                      role="status"
+                      className="flex flex-wrap items-start justify-between gap-2.5 rounded-xl border border-indigo-300/70 bg-indigo-50/80 px-4 py-2.5 text-[12.5px] text-indigo-950 dark:border-indigo-500/35 dark:bg-indigo-950/35 dark:text-indigo-100"
+                    >
+                      <div className="flex min-w-0 items-start gap-2">
+                        <Scale className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-300" aria-hidden="true" />
+                        <div className="min-w-0">
+                          <div className="font-semibold">
+                            {zh
+                              ? `规范效力裁决（区县 > 市 > 省 > 国标 > 内部）：优先采纳【${AUTHORITY_TIER_LABEL_ZH[winning.authorityTier]}】${winning.title}`
+                              : `Authority Priority Winner: [${AUTHORITY_TIER_LABEL_EN[winning.authorityTier]}] ${winning.title}`}
+                          </div>
+                          {detailText ? (
+                            <p className="mt-0.5 text-[11.5px] opacity-85">
+                              {detailText}
+                            </p>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })()}
+
+                {/* Matched Local Private Documents (with 1-click Original Page PNG Citation!) */}
+                {localDocs.length > 0 || localSearchHits.length > 0 ? (
+                  <section data-testid="knowledge-local-search-section" className="flex flex-col gap-3">
+                    <div className="flex items-center gap-2">
+                      <HardDrive className="h-4 w-4 text-accent" aria-hidden="true" />
+                      <h3 className="text-[14px] font-semibold text-ds-ink">
+                        {zh ? `匹配本地私有资料（${localSearchHits.length} 条）` : `Matching Local Documents (${localSearchHits.length})`}
+                      </h3>
+                    </div>
+                    {localSearchHits.length === 0 ? (
+                      <div className="rounded-xl border border-ds-border-muted bg-ds-card px-4 py-4 text-[12.5px] text-ds-muted">
+                        {zh ? '本地资料库暂无直接命中片段。' : 'No direct matches in local private documents.'}
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                        {localSearchHits.map((hit) => {
+                          const tierLabel = zh ? AUTHORITY_TIER_LABEL_ZH[hit.authorityTier] : AUTHORITY_TIER_LABEL_EN[hit.authorityTier]
+                          const pageNum = hit.pageNumber ?? 1
+                          return (
+                            <article
+                              key={hit.chunkId}
+                              data-testid={`kb-local-hit-${hit.chunkId}`}
+                              className="flex flex-col justify-between gap-2.5 rounded-xl border border-ds-border-muted bg-ds-card p-3.5 shadow-2xs transition hover:border-accent/45"
+                            >
+                              <div className="flex flex-col gap-1.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="rounded bg-accent/12 px-1.5 py-0.5 text-[10.5px] font-semibold text-accent">
+                                    {tierLabel}
+                                  </span>
+                                  <span className="rounded bg-ds-subtle px-1.5 py-0.5 text-[10.5px] text-ds-muted">
+                                    {hit.layer === 'local_project' ? (zh ? '项目库' : 'Project') : (zh ? '个人库' : 'Personal')}
+                                  </span>
+                                  {hit.standardCode ? (
+                                    <span className="rounded bg-emerald-600/12 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
+                                      {hit.standardCode}
+                                    </span>
+                                  ) : null}
+                                  {hit.regionTag ? (
+                                    <span className="rounded bg-amber-600/12 px-1.5 py-0.5 text-[10.5px] text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                                      {hit.regionTag}
+                                    </span>
+                                  ) : null}
+                                  {hit.pageNumber ? (
+                                    <span className="ml-auto font-mono text-[11px] font-medium text-ds-faint">
+                                      {zh ? `第 ${hit.pageNumber} 页` : `P.${hit.pageNumber}`}
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <h4 className="line-clamp-1 text-[13.5px] font-semibold text-ds-ink">
+                                  {hit.docTitle}
+                                </h4>
+                                <p className="line-clamp-3 text-[12px] leading-relaxed text-ds-muted">
+                                  {hit.snippet}
+                                </p>
+                              </div>
+
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ds-border-muted/70 pt-2">
+                                <button
+                                  type="button"
+                                  data-testid={`kb-local-hit-open-page-${hit.docId}-${pageNum}`}
+                                  onClick={() => openCitationFromHit(hit)}
+                                  className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-accent px-2.5 text-[11.5px] font-medium text-white transition hover:brightness-105"
+                                >
+                                  {hit.pageImageAvailable ? (
+                                    <FileImage className="h-3.5 w-3.5" aria-hidden="true" />
+                                  ) : (
+                                    <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                                  )}
+                                  <span>
+                                    {hit.pageImageAvailable
+                                      ? (zh ? `第 ${pageNum} 页原图` : `Page ${pageNum} Image`)
+                                      : (zh ? '查看原文切片' : 'View Text Slice')}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const target = localDocs.find((d) => d.id === hit.docId)
+                                    if (target) askAboutLocalDoc(target, pageNum, hit.snippet)
+                                  }}
+                                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-ds-border bg-ds-main px-2.5 text-[11.5px] font-medium text-ds-ink transition hover:bg-ds-hover"
+                                >
+                                  <Sparkles className="h-3 w-3 text-accent" aria-hidden="true" />
+                                  <span>{zh ? '侧栏提问' : 'Ask'}</span>
+                                </button>
+                              </div>
+                            </article>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </section>
+                ) : null}
+
                 {/* Matched Offline Standards */}
                 <section data-testid="knowledge-standards-section" className="flex flex-col gap-3">
                   <div className="flex items-center gap-2">
@@ -996,6 +1404,137 @@ export function KnowledgeHubView({
             ) : tab === 'all' ? (
               /* Editorial Bookshelf Overview */
               <>
+                {/* Bookshelf 0: Local Private Engineering Documents */}
+                <section
+                  data-testid="knowledge-local-section"
+                  onDragOver={(e) => {
+                    e.preventDefault()
+                    setDragOverLocal(true)
+                  }}
+                  onDragLeave={() => setDragOverLocal(false)}
+                  onDrop={(e) => void handleDropLocalFiles(e)}
+                  className={`flex flex-col gap-3 rounded-2xl transition ${
+                    dragOverLocal ? 'ring-2 ring-accent ring-offset-2 ring-offset-ds-main' : ''
+                  }`}
+                >
+                  {localDocs.length > 0 ? (
+                    <BookshelfRow
+                      testId="knowledge-local-bookshelf-row"
+                      icon={<HardDrive className="h-4 w-4 shrink-0 text-accent" aria-hidden="true" />}
+                      title={zh ? '本地资料书架' : 'Local Engineering Bookshelf'}
+                      countLabel={zh
+                        ? `${localStats.totalDocs} 份 · 个人 ${localStats.personalDocs} / 项目 ${localStats.projectDocs}`
+                        : `${localStats.totalDocs} docs`}
+                      headerExtra={
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {([
+                            ['all', zh ? '全部' : 'All'],
+                            ['local_personal', zh ? '个人库' : 'Personal'],
+                            ['local_project', zh ? '当前项目库' : 'Project']
+                          ] as Array<[LocalLayerFilter, string]>).map(([id, label]) => (
+                            <button
+                              key={id}
+                              type="button"
+                              data-testid={`kb-local-layer-${id}`}
+                              onClick={() => setLocalLayerFilter(id)}
+                              className={`h-7 rounded-lg px-2 text-[11.5px] font-medium transition ${
+                                localLayerFilter === id
+                                  ? 'bg-accent text-white'
+                                  : 'border border-ds-border bg-ds-card text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            data-testid="kb-local-import-files-btn"
+                            disabled={localImporting}
+                            onClick={() => void handlePickImportLocal(false)}
+                            className="inline-flex h-7 items-center gap-1 rounded-lg bg-accent px-2.5 text-[11.5px] font-medium text-white transition hover:brightness-105 disabled:opacity-50"
+                          >
+                            {localImporting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Upload className="h-3 w-3" />}
+                            <span>{zh ? '导入 PDF / 文档' : 'Import Files'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="kb-local-import-folder-btn"
+                            disabled={localImporting}
+                            onClick={() => void handlePickImportLocal(true)}
+                            className="inline-flex h-7 items-center gap-1 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"
+                          >
+                            <FolderUp className="h-3 w-3 text-accent" />
+                            <span>{zh ? '导入文件夹' : 'Folder'}</span>
+                          </button>
+                        </div>
+                      }
+                      viewAllLabel={zh ? '管理本地资料' : 'Manage local'}
+                      viewAllTestId="kb-shelf-local-view-all"
+                      onViewAll={() => switchTab('local')}
+                    >
+                      {filteredLocalDocs.length === 0 ? (
+                        <div className="flex h-[218px] w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-ds-border bg-ds-card px-6 text-center text-[12.5px] text-ds-muted">
+                          <span>
+                            {localLayerFilter === 'local_project' && !activeProjectId
+                              ? (zh ? '请先在左侧选择或打开工程工作区，以按项目隔离存放专属规范与勘察报告。' : 'Open a workspace to isolate project-specific documents.')
+                              : (zh ? '当前筛选下暂无本地资料，可点击右上角导入 PDF/MD/TXT/DOCX。' : 'No local documents in this filter yet.')}
+                          </span>
+                        </div>
+                      ) : (
+                        filteredLocalDocs.map((doc) => renderLocalBook(doc, 'w-[176px]'))
+                      )}
+                    </BookshelfRow>
+                  ) : (
+                    <div
+                      data-testid="kb-local-dropzone"
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dashed border-ds-border bg-ds-card px-5 py-3.5 shadow-2xs"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent/10 text-accent">
+                          <HardDrive className="h-4.5 w-4.5" aria-hidden="true" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <h2 className="text-[14px] font-semibold text-ds-ink">
+                              {zh ? '本地资料书架' : 'Local Engineering Bookshelf'}
+                            </h2>
+                            <span className="rounded-full bg-ds-subtle px-2 py-0.5 text-[10.5px] font-medium text-ds-muted">
+                              {zh ? '断网检索 · 原页 PNG 溯源 · 五级规范优先' : 'Offline SQLite · Page PNG · 5-Tier Priority'}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-[12px] text-ds-muted">
+                            {zh
+                              ? '拖入或导入 PDF 规范、岩土勘察报告、项目实施细则（PDF / MD / TXT / DOCX），自动按区县 > 市 > 省 > 国标 > 内部识别效力层级。'
+                              : 'Drop or import PDF standards, geotech reports, or project manuals (PDF/MD/TXT/DOCX) for offline search and page-level PNG verification.'}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          data-testid="kb-local-import-files-btn"
+                          disabled={localImporting}
+                          onClick={() => void handlePickImportLocal(false)}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-[12px] font-medium text-white transition hover:brightness-105 disabled:opacity-50"
+                        >
+                          {localImporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+                          <span>{zh ? '导入 PDF / 文档' : 'Import Files'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="kb-local-import-folder-btn"
+                          disabled={localImporting}
+                          onClick={() => void handlePickImportLocal(true)}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-main px-3 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"
+                        >
+                          <FolderUp className="h-3.5 w-3.5 text-accent" />
+                          <span>{zh ? '导入文件夹' : 'Import Folder'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </section>
+
                 {/* Bookshelf 1: Featured Engineering Wiki */}
                 <BookshelfRow
                   testId="knowledge-wiki-section"
@@ -1106,6 +1645,149 @@ export function KnowledgeHubView({
                   </BookshelfRow>
                 ) : null}
               </>
+            ) : tab === 'local' ? (
+              /* Expanded Local Private Knowledge Base Shelf View */
+              <section
+                data-testid="knowledge-local-section"
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  setDragOverLocal(true)
+                }}
+                onDragLeave={() => setDragOverLocal(false)}
+                onDrop={(e) => void handleDropLocalFiles(e)}
+                className={`flex flex-col gap-5 rounded-2xl transition ${
+                  dragOverLocal ? 'ring-2 ring-accent ring-offset-2 ring-offset-ds-main' : ''
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ds-border-muted pb-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      data-testid="kb-back-to-shelves-btn"
+                      onClick={returnToShelves}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{zh ? '返回书架' : 'Back to shelves'}</span>
+                    </button>
+                    <HardDrive className="h-4 w-4 text-accent" aria-hidden="true" />
+                    <h2 className="text-[15px] font-semibold text-ds-ink">
+                      {zh ? `本地私有资料书架（${filteredLocalDocs.length} 份）` : `Local Engineering Library (${filteredLocalDocs.length})`}
+                    </h2>
+                    <span className="rounded-full bg-ds-subtle px-2.5 py-0.5 text-[11px] font-medium text-ds-muted">
+                      {zh
+                        ? `${localStats.totalPages} 页 · ${localStats.totalChunks} 个全文切片`
+                        : `${localStats.totalPages} pages · ${localStats.totalChunks} chunks`}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="kb-local-import-files-btn"
+                      disabled={localImporting}
+                      onClick={() => void handlePickImportLocal(false)}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-[12px] font-medium text-white transition hover:brightness-105 disabled:opacity-50"
+                    >
+                      {localImporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+                      <span>{zh ? '导入 PDF / 文档' : 'Import Files'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="kb-local-import-folder-btn"
+                      disabled={localImporting}
+                      onClick={() => void handlePickImportLocal(true)}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5 text-accent" />
+                      <span>{zh ? '导入文件夹' : 'Import Folder'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Layer & Authority Tier Filter Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {([
+                      ['all', zh ? `全部本地 (${localStats.totalDocs})` : `All (${localStats.totalDocs})`],
+                      ['local_personal', zh ? `个人库 (${localStats.personalDocs})` : `Personal (${localStats.personalDocs})`],
+                      ['local_project', zh ? `当前项目库 (${localStats.projectDocs})` : `Project (${localStats.projectDocs})`]
+                    ] as Array<[LocalLayerFilter, string]>).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        data-testid={`kb-local-layer-${id}`}
+                        onClick={() => setLocalLayerFilter(id)}
+                        className={`h-7 rounded-lg px-2.5 text-[11.5px] font-medium transition ${
+                          localLayerFilter === id
+                            ? 'bg-accent text-white'
+                            : 'border border-ds-border bg-ds-card text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1">
+                    {([
+                      ['all', zh ? '全部层级' : 'All Tiers'],
+                      ['district', zh ? AUTHORITY_TIER_LABEL_ZH.district : AUTHORITY_TIER_LABEL_EN.district],
+                      ['municipal', zh ? AUTHORITY_TIER_LABEL_ZH.municipal : AUTHORITY_TIER_LABEL_EN.municipal],
+                      ['provincial', zh ? AUTHORITY_TIER_LABEL_ZH.provincial : AUTHORITY_TIER_LABEL_EN.provincial],
+                      ['national', zh ? AUTHORITY_TIER_LABEL_ZH.national : AUTHORITY_TIER_LABEL_EN.national],
+                      ['internal', zh ? AUTHORITY_TIER_LABEL_ZH.internal : AUTHORITY_TIER_LABEL_EN.internal]
+                    ] as Array<[LocalTierFilter, string]>).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        data-testid={`kb-local-tier-${id}`}
+                        onClick={() => setLocalTierFilter(id)}
+                        className={`h-7 rounded-lg px-2 text-[11px] font-medium transition ${
+                          localTierFilter === id
+                            ? 'bg-ds-ink text-ds-card'
+                            : 'border border-ds-border bg-ds-card text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {localLoading && localDocs.length === 0 ? (
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(172px,1fr))] gap-4">
+                    {[0, 1, 2, 3, 4, 5].map((idx) => (
+                      <BookSkeletonCard key={idx} className="w-full" />
+                    ))}
+                  </div>
+                ) : filteredLocalDocs.length === 0 ? (
+                  <div
+                    data-testid="kb-local-dropzone"
+                    className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-ds-border bg-ds-card px-6 py-12 text-center"
+                  >
+                    <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-accent/10 text-accent">
+                      <Upload className="h-6 w-6" aria-hidden="true" />
+                    </span>
+                    <div className="max-w-[460px]">
+                      <h3 className="text-[14.5px] font-semibold text-ds-ink">
+                        {localLayerFilter === 'local_project' && !activeProjectId
+                          ? (zh ? '请先在左侧选择或打开工程工作区' : 'Open a workspace for project documents')
+                          : (zh ? '将本地 PDF 规范、地勘报告或 Markdown 资料拖放到此处' : 'Drag & drop local PDF, Markdown, TXT, or DOCX files here')}
+                      </h3>
+                      <p className="mt-1 text-[12px] leading-relaxed text-ds-muted">
+                        {zh
+                          ? '资料完全保存在本机 SQLite 索引中（~/.workwise/knowledge），支持断网检索、PDF 原页 PNG 核对与五级规范冲突裁决。'
+                          : 'Indexed locally in SQLite with zero cloud upload. Supports offline full-text search, PDF original-page PNG viewing, and 5-tier authority resolution.'}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(172px,1fr))] gap-4 pb-6">
+                    {filteredLocalDocs.map((doc) => renderLocalBook(doc, 'w-full'))}
+                  </div>
+                )}
+              </section>
             ) : tab === 'standards' ? (
               /* Expanded Offline Standards Shelf View */
               <section data-testid="knowledge-standards-section" className="flex flex-col gap-5">
@@ -1292,6 +1974,26 @@ export function KnowledgeHubView({
           />
         ) : null}
       </div>
+
+      {activeCitation ? (
+        <CitationPageDrawer
+          doc={activeCitation.doc}
+          initialPage={activeCitation.initialPage}
+          initialViewMode={activeCitation.initialViewMode}
+          highlightQuery={activeCitation.highlightQuery}
+          onClose={() => setActiveCitation(null)}
+          onDocUpdated={(updated) => {
+            setLocalDocs((prev) => prev.map((d) => (d.id === updated.id ? updated : d)))
+            setActiveCitation((cur) => (cur && cur.doc.id === updated.id ? { ...cur, doc: updated } : cur))
+          }}
+          onDeleteDoc={handleDeleteLocalDoc}
+          onAsk={(doc, pageNum, excerpt) => askAboutLocalDoc(doc, pageNum, excerpt)}
+          onInsertToWrite={(md, title) => {
+            setActiveCitation(null)
+            handleInsertMarkdown(md, title)
+          }}
+        />
+      ) : null}
 
       {activeStandard ? (
         <StandardBookDrawer

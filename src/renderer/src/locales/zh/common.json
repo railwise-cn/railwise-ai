@@ -2055,6 +2055,8 @@
   "pluginCatalogPackage_document-change-review_summary": "对照基线与候选正文，记录修改来源、冲突和待确认事项。",
   "pluginCatalogPackage_meeting-action-items_name": "会议纪要与待办",
   "pluginCatalogPackage_meeting-action-items_summary": "从会议记录提取已确认决议、责任人、截止时间及待确认项。",
+  "pluginCatalogPackage_geotech-deformation-diagnosis_name": "岩土变形机理诊断",
+  "pluginCatalogPackage_geotech-deformation-diagnosis_summary": "结合本地地勘资料与五层属地规范，排查软土基坑、盾构穿越、承压水突涌与高边坡变形机理。",
   "pluginCatalogPackage_ppt-master_name": "PPT Master",
   "pluginCatalogPackage_ppt-master_summary": "通过专业演示工作流创建、套用模板并完善可编辑的 PPTX 文稿。",
   "pluginCatalogPackage_writing-agent_name": "中文长文写作",

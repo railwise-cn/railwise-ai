@@ -554,6 +554,10 @@ const SKILL_TRY_PROMPTS: Record<string, { zh: string; en: string }> = {
   'meeting-action-items': {
     zh: '请从以下工程例会记录中提取已确认决议、责任人、截止时间与待确认风险项：',
     en: 'Extract confirmed decisions, owners, deadlines, and open risks from these meeting notes:'
+  },
+  'geotech-deformation-diagnosis': {
+    zh: '请结合本地地勘资料和属地规范，分析本次深基坑测斜突增的岩土变形机理并给出监测加密建议：',
+    en: 'Diagnose the geotechnical deformation mechanism behind this deep-excavation inclinometer spike using local geotech docs and regional standards:'
   }
 }
 

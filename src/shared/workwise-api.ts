@@ -1,4 +1,15 @@
 import type { WorkspaceMigrationReport, WorkspaceImportRequest, WorkspaceImportResult } from './workspace-migration'
+import type {
+  LocalKnowledgeDoc,
+  LocalKnowledgeDocChunksResult,
+  LocalKnowledgeImportResult,
+  LocalKnowledgeLayer,
+  LocalKnowledgeListResult,
+  LocalKnowledgePageImageResult,
+  LocalKnowledgeSearchResult,
+  LocalKnowledgeStats,
+  StandardAuthorityTier
+} from './local-knowledge'
 import type { ManagedDwsResult, ManagedDwsTaskAccessResult } from './managed-dws'
 import type { BrowserSkillConfigureRequest, ManagedBrowserSkillResult } from './managed-browser-skill'
 import type {
@@ -816,6 +827,57 @@ export type WorkWiseApi = {
   getWriteKnowledgeBaseStatus: () => Promise<WriteKnowledgeBaseStatus>
   refreshWriteKnowledgeBase: () => Promise<WriteKnowledgeBaseStatus>
   searchWriteKnowledge: (query: string) => Promise<WriteKnowledgeSearchResult>
+  listLocalKnowledgeDocs: (payload?: {
+    layer?: LocalKnowledgeLayer | 'all'
+    projectId?: string
+    authorityTier?: StandardAuthorityTier
+  }) => Promise<LocalKnowledgeListResult>
+  pickAndImportLocalKnowledge: (payload: {
+    layer: LocalKnowledgeLayer
+    projectId?: string
+    authorityTier?: StandardAuthorityTier
+    regionTag?: string
+    allowFolders?: boolean
+  }) => Promise<LocalKnowledgeImportResult>
+  importLocalKnowledgeFiles: (payload: {
+    paths: string[]
+    layer: LocalKnowledgeLayer
+    projectId?: string
+    authorityTier?: StandardAuthorityTier
+    regionTag?: string
+  }) => Promise<LocalKnowledgeImportResult>
+  updateLocalKnowledgeDocMeta: (payload: {
+    docId: string
+    title?: string
+    authorityTier?: StandardAuthorityTier
+    standardCode?: string | null
+    regionTag?: string | null
+    layer?: LocalKnowledgeLayer
+    projectId?: string | null
+  }) => Promise<LocalKnowledgeDoc | null>
+  deleteLocalKnowledgeDoc: (payload: {
+    docId: string
+    projectId?: string
+  }) => Promise<{ deleted: boolean; stats: LocalKnowledgeStats }>
+  searchLocalKnowledge: (payload: {
+    query: string
+    layer?: LocalKnowledgeLayer | 'all'
+    projectId?: string
+    projectRegion?: string
+    authorityTier?: StandardAuthorityTier
+    limit?: number
+  }) => Promise<LocalKnowledgeSearchResult>
+  getLocalKnowledgeDocChunks: (payload: {
+    docId: string
+    pageNumber?: number
+    limit?: number
+    offset?: number
+  }) => Promise<LocalKnowledgeDocChunksResult>
+  getLocalKnowledgePageImage: (payload: {
+    docId: string
+    pageNumber: number
+    scale?: number
+  }) => Promise<LocalKnowledgePageImageResult>
   exportWriteDocument: (payload: WriteExportPayload) => Promise<WriteExportResult>
   buildWriteExportPreviewHtml: (
     payload: WriteExportPreviewHtmlPayload

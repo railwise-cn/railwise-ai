@@ -4,7 +4,8 @@ export const OPTIONAL_ENGINEERING_SKILLS = [
   { id: 'project-source-index', name: '资料盘点与来源索引', summary: '整理项目资料、版本、定位和缺失项，形成可追溯来源索引。' },
   { id: 'monitoring-data-check', name: '监测质检与图表', summary: '检查监测表的单位、缺失、重复和时序，再生成统计与图表。' },
   { id: 'document-change-review', name: '工程文档差异审阅', summary: '对照基线与候选正文，记录修改来源、冲突和待确认事项。' },
-  { id: 'meeting-action-items', name: '会议纪要与待办', summary: '从会议记录提取已确认决议、责任人、截止时间及待确认项。' }
+  { id: 'meeting-action-items', name: '会议纪要与待办', summary: '从会议记录提取已确认决议、责任人、截止时间及待确认项。' },
+  { id: 'geotech-deformation-diagnosis', name: '岩土变形机理诊断', summary: '结合本地地勘资料与五层属地规范，排查软土基坑、盾构穿越、承压水突涌与高边坡变形机理。' }
 ] as const
 
 export const ENGINEERING_FEATURED_PACKAGE_IDS = [

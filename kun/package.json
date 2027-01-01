@@ -1,6 +1,6 @@
 {
   "name": "kun",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "description": "Internal WorkWise Agent Runtime",
   "type": "module",
   "private": true,
@@ -45,6 +45,10 @@
     "./services": {
       "types": "./dist/services/index.d.ts",
       "import": "./dist/services/index.js"
+    },
+    "./knowledge": {
+      "types": "./dist/knowledge/index.d.ts",
+      "import": "./dist/knowledge/index.js"
     }
   },
   "bin": {

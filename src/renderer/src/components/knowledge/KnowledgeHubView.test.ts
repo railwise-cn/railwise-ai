@@ -566,4 +566,175 @@ describe('KnowledgeHubView (Editorial Bookshelf Library)', () => {
     expect(slugFromPublicKbUrl('https://kb.railwise.cn/downloads/kb-templates/cost.csv')).toBeNull()
     expect(slugFromPublicKbUrl('https://kb.railwise.cn/reference/engineering-survey/gb-55018-2021/')).toBe('reference/engineering-survey/gb-55018-2021')
   })
+
+  it('renders local bookshelf, imports files, displays 5-tier authority resolution on search, and opens CitationPageDrawer on Page X Image click', async () => {
+    const sampleDoc = {
+      id: 'lk_yinzhou_01',
+      sha256: 'deadbeef1234',
+      layer: 'local_personal' as const,
+      title: '宁波市鄞州区基坑监测细则',
+      sourcePath: '/tmp/yinzhou.pdf',
+      format: 'pdf' as const,
+      authorityTier: 'district' as const,
+      standardCode: 'YZ-2026',
+      regionTag: '宁波市鄞州区',
+      pageCount: 4,
+      chunkCount: 8,
+      fileSize: 1_200_000,
+      indexedAt: '2026-12-29T10:00:00Z',
+      updatedAt: '2026-12-29T10:00:00Z',
+      warnings: []
+    }
+
+    const listLocalKnowledgeDocs = vi.fn(async () => ({
+      docs: [sampleDoc],
+      stats: { totalDocs: 1, personalDocs: 1, projectDocs: 0, totalChunks: 8, totalPages: 4 }
+    }))
+
+    const pickAndImportLocalKnowledge = vi.fn(async () => ({
+      imported: [sampleDoc],
+      deduplicated: [],
+      skipped: [],
+      errors: [],
+      stats: { totalDocs: 1, personalDocs: 1, projectDocs: 0, totalChunks: 8, totalPages: 4 }
+    }))
+
+    const searchLocalKnowledge = vi.fn(async () => ({
+      query: '基坑抗隆起',
+      hits: [
+        {
+          docId: sampleDoc.id,
+          chunkId: 'chk_p2',
+          docTitle: sampleDoc.title,
+          sourcePath: sampleDoc.sourcePath,
+          format: 'pdf' as const,
+          layer: 'local_personal' as const,
+          authorityTier: 'district' as const,
+          authorityRank: 1,
+          standardCode: sampleDoc.standardCode,
+          regionTag: sampleDoc.regionTag,
+          pageNumber: 2,
+          headingPath: ['第2章'],
+          snippet: '基坑抗隆起与累计沉降控制值按 8 mm 严格执行。',
+          score: 12,
+          pageImageAvailable: true
+        }
+      ],
+      authorityResolution: {
+        winning: {
+          id: sampleDoc.id,
+          title: sampleDoc.title,
+          standardCode: sampleDoc.standardCode,
+          authorityTier: 'district' as const,
+          authorityRank: 1,
+          regionTag: sampleDoc.regionTag,
+          status: 'active' as const,
+          sourceLayer: 'local_personal' as const,
+          regionMatch: 'matched' as const,
+          selected: true,
+          reason: '区县级细则效力高于国标'
+        },
+        ranked: [
+          {
+            id: sampleDoc.id,
+            title: sampleDoc.title,
+            authorityTier: 'district' as const,
+            authorityRank: 1,
+            status: 'active' as const,
+            sourceLayer: 'local_personal' as const,
+            regionMatch: 'matched' as const,
+            selected: true,
+            reason: '最高优先级'
+          },
+          {
+            id: 'nat_1',
+            title: '建筑基坑工程监测技术标准',
+            authorityTier: 'national' as const,
+            authorityRank: 4,
+            status: 'active' as const,
+            sourceLayer: 'org_pack' as const,
+            regionMatch: 'national' as const,
+            selected: false,
+            reason: '国标作为基线参考'
+          }
+        ],
+        hasConflict: true,
+        explanation: '区县细则高于国标基线，优先采用 8 mm 控制值。'
+      }
+    }))
+
+    const getLocalKnowledgePageImage = vi.fn(async ({ pageNumber }: { docId: string; pageNumber: number }) => ({
+      ok: true,
+      docId: sampleDoc.id,
+      pageNumber,
+      pageCount: 4,
+      width: 892,
+      height: 1263,
+      scale: 1.5,
+      cached: false,
+      dataUrl: `data:image/png;base64,LOCAL_PAGE_${pageNumber}`
+    }))
+
+    const getLocalKnowledgeDocChunks = vi.fn(async () => ({
+      doc: sampleDoc,
+      chunks: [{ id: 'chk_p2', docId: sampleDoc.id, chunkIndex: 1, pageNumber: 2, headingPath: [], content: '基坑抗隆起控制值 8 mm。', charOffset: 0 }]
+    }))
+
+    vi.stubGlobal('workwise', {
+      listLocalKnowledgeDocs,
+      pickAndImportLocalKnowledge,
+      searchLocalKnowledge,
+      getLocalKnowledgePageImage,
+      getLocalKnowledgeDocChunks
+    })
+
+    vi.spyOn(rendererRuntimeClient, 'runtimeRequest').mockImplementation(async (path) => {
+      if (path === '/v1/knowledge/standards') {
+        return { ok: true, status: 200, body: JSON.stringify({ catalogVersion: '2026.2', totalStandards: 24, totalClauses: 82, standards: [], supersededStandards: [] }) }
+      }
+      if (path.startsWith('/v1/knowledge/catalog')) {
+        return { ok: true, status: 200, body: JSON.stringify({ source: 'catalog', totalAllDocs: 703, totalEngineering: 493, filteredOutNoise: 210, total: 0, offset: 0, limit: 24, hasMore: false, categories: [], items: [] }) }
+      }
+      if (path.startsWith('/v1/knowledge/search')) {
+        return { ok: true, status: 200, body: JSON.stringify({ query: '基坑抗隆起', publicKb: { source: 'catalog', total: 0, filteredOutNoise: 0, results: [] }, offlineStandards: { totalMatches: 0, matches: [] } }) }
+      }
+      return { ok: false, status: 404, body: '' }
+    })
+
+    await act(async () => {
+      root.render(createElement(KnowledgeHubView, { activeProjectId: '/tmp/proj-a', onInsertToWrite: vi.fn(() => true) }))
+    })
+
+    // Local bookshelf displays imported book card and no "联邦" wording
+    expect(container.textContent).not.toContain('联邦')
+    expect(container.querySelector('[data-testid="kb-local-card-lk_yinzhou_01"]')).not.toBeNull()
+
+    // Click Import Files button -> invokes pickAndImportLocalKnowledge
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="kb-local-import-files-btn"]')?.click()
+    })
+    expect(pickAndImportLocalKnowledge).toHaveBeenCalledWith(expect.objectContaining({ layer: 'local_personal', allowFolders: false }))
+
+    // Trigger quick topic search -> shows authority resolution banner & local hit card
+    await act(async () => {
+      const topicBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+        (b) => b.textContent?.trim() === '基坑抗隆起'
+      )
+      topicBtn?.click()
+    })
+    expect(searchLocalKnowledge).toHaveBeenCalled()
+    expect(container.querySelector('[data-testid="kb-authority-resolution-banner"]')?.textContent).toContain('优先采纳')
+    const openPageBtn = container.querySelector<HTMLButtonElement>('[data-testid="kb-local-hit-open-page-lk_yinzhou_01-2"]')
+    expect(openPageBtn).not.toBeNull()
+    expect(openPageBtn?.textContent).toContain('第 2 页原图')
+
+    // Click "第 2 页原图" -> opens CitationPageDrawer directly to page 2 PNG!
+    await act(async () => {
+      openPageBtn?.click()
+    })
+    const drawer = container.querySelector('[data-testid="citation-page-drawer"]')
+    expect(drawer).not.toBeNull()
+    expect(getLocalKnowledgePageImage).toHaveBeenCalledWith(expect.objectContaining({ docId: 'lk_yinzhou_01', pageNumber: 2 }))
+    expect(container.querySelector<HTMLImageElement>('[data-testid="citation-page-png"]')?.src).toContain('LOCAL_PAGE_2')
+  })
 })

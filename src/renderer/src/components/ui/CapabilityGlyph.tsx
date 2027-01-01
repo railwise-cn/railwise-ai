@@ -175,6 +175,7 @@ const CAPABILITY_GLYPH_MAP: Record<string, GlyphSpec> = {
   'monitoring-data-check': { icon: Activity, tone: 'engineering' },
   'document-change-review': { icon: FileDiff, tone: 'documents' },
   'meeting-action-items': { icon: CheckSquare, tone: 'productivity' },
+  'geotech-deformation-diagnosis': { icon: Mountain, tone: 'engineering' },
 
   // === Core Plugins ===
   markitdown: { icon: FileText, tone: 'documents' },

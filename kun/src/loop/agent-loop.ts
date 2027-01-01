@@ -246,6 +246,8 @@ const PARALLEL_READ_ONLY_TOOL_NAMES = new Set([
   'tool_norm_cite',
   'kb_search',
   'kb_read_public_doc',
+  'kb_read_local_page',
+  'kb_resolve_authority',
   'kb_verify_citations',
   'kb_list_offline_standards'
 ])
@@ -324,6 +326,8 @@ const PLAN_READ_ONLY_TOOL_NAMES = new Set([
   'tool_norm_cite',
   'kb_search',
   'kb_read_public_doc',
+  'kb_read_local_page',
+  'kb_resolve_authority',
   'kb_verify_citations',
   'kb_list_offline_standards'
 ])
@@ -2855,6 +2859,8 @@ export class AgentLoop {
               'tool_norm_cite',
               'kb_search',
               'kb_read_public_doc',
+              'kb_read_local_page',
+              'kb_resolve_authority',
               'kb_verify_citations',
               'kb_list_offline_standards'
             ])

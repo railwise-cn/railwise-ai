@@ -1783,6 +1783,7 @@ app.whenReady().then(async () => {
 
   registerAppIpcHandlers({
     store,
+    workwiseHome: candidateRuntimePaths?.workwiseHome,
     mcpConfigService,
     onMcpServersChanged: applyMcpServers,
     onSkillsChanged: async (options) => {

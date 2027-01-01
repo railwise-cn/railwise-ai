@@ -30,7 +30,7 @@ import {
 } from '../../knowledge/knowledge-thread-registry'
 
 export type KnowledgeQaContext = {
-  kind: 'standard' | 'clause' | 'wiki'
+  kind: 'standard' | 'clause' | 'wiki' | 'local'
   title: string
   subtitle?: string
   url?: string

@@ -1,0 +1,12 @@
+{
+  "name": "geotech-deformation-diagnosis-sample",
+  "inputs": [
+    "project-context.json",
+    "inclinometer-alert.csv"
+  ],
+  "expected": {
+    "dominantFailurePattern": "bulging-with-delayed-strut",
+    "winningAuthorityRegion": "浙江",
+    "requiresEngineerSignOff": true
+  }
+}

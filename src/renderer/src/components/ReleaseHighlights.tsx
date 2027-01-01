@@ -253,6 +253,58 @@ const releaseHighlights: Record<string, ReleaseHighlightEntry> = {
         }
       ]
     }
+  },
+  '0.7.4': {
+    zh: '上线本地私有 SQLite 工程知识库书架（PDF/MD/TXT/DOCX 导入、个人/项目库隔离）、PDF 原页高清 PNG 溯源阅读器、五级规范冲突裁决引擎、Skill V2 声明式预算与「岩土变形机理诊断」专项技能。',
+    en: 'Introducing the local SQLite engineering knowledge bookshelf (PDF/MD/TXT/DOCX import with Personal/Project isolation), PDF original-page PNG citation drawer, 5-tier standard authority resolver, Skill V2 declarative runtime, and Geotechnical Deformation Diagnosis skill.',
+    sections: {
+      zh: [
+        {
+          title: '本地私有工程知识库书架与 PDF 原页溯源',
+          items: [
+            '「工程知识库 · 睿典」新增「本地资料书架」，支持 PDF、Markdown、TXT、DOCX 单文件或文件夹批量导入与拖拽入库，内置 SHA-256 去重与个人库/当前项目库隔离。',
+            '检索结果直连本地私有库 + 24 部离线规范 + 官网百科三源结果；命中本地 PDF 时一键点击「第 X 页原图」即可打开原页 PNG 与文本切片双视图抽屉，支持缩放、翻页与全屏查图核表。'
+          ]
+        },
+        {
+          title: '五级规范冲突自动裁决与全工作台工具链',
+          items: [
+            '自动按「区县细则 > 市级规程 > 省级地标 > 国标/行标 > 单位内部」五级效力规则裁决同名指标冲突，支持按项目地区加权与手动修改资料层级/地区标签。',
+            '对话、写作助手与测量内业智能体同步接入本地+离线+官网三源全库检索、本地 PDF 读页（kb_read_local_page）与规范效力裁决（kb_resolve_authority）。'
+          ]
+        },
+        {
+          title: 'Skill V2 声明式上下文预算与岩土变形机理诊断技能',
+          items: [
+            '升级 Skill V2 运行时契约，支持按优先级档位与字节预算精准注入技能指令，兼容全部既有技能。',
+            '技能市场「技能」分类新增「岩土变形机理诊断」（geotech-deformation-diagnosis），结合支护位移、地层特性与本地规范快速研判变形机理并输出处置建议。'
+          ]
+        }
+      ],
+      en: [
+        {
+          title: 'Local Private Engineering Bookshelf & PDF Page Citation Viewer',
+          items: [
+            'Added the Local Documents bookshelf in Knowledge Base with PDF/Markdown/TXT/DOCX file, folder, and drag-and-drop import, SHA-256 deduplication, and Personal vs. Project library isolation.',
+            'Unified search now queries Local SQLite + 24 Offline Standards + Public Wiki in parallel; PDF hits feature a one-click "Page X Image" button opening the dual PNG/Text Citation Drawer with zoom, page navigation, and native fullscreen lightbox.'
+          ]
+        },
+        {
+          title: '5-Tier Standard Authority Resolver & Agent Tools',
+          items: [
+            'Automatically ranks conflicting limits across District > Municipal > Provincial > National > Internal tiers with project-region awareness and inline tier/region editing.',
+            'Upgraded Chat, Write Assistant, and Survey AI with federated kb_search, kb_read_local_page, and kb_resolve_authority tools.'
+          ]
+        },
+        {
+          title: 'Skill V2 Declarative Runtime & Geotech Deformation Diagnosis Skill',
+          items: [
+            'Introduced backward-compatible Skill V2 frontmatter with priority tiers and deterministic instruction byte budgets.',
+            'Added the Geotechnical Deformation Diagnosis optional skill (geotech-deformation-diagnosis) under Skills for mechanism analysis and engineering countermeasures.'
+          ]
+        }
+      ]
+    }
   }
 }
 
