@@ -141,6 +141,7 @@ import { EngineeringAiRepository } from '../engineering/engineering-ai-repositor
 import { buildRailwiseToolProviders } from '../adapters/tool/railwise-tool-provider.js'
 import { buildKnowledgeToolProviders } from '../adapters/tool/knowledge-tool-provider.js'
 import { buildEngineeringReportHostToolProviders } from '../adapters/tool/engineering-report-host-tool-provider.js'
+import { buildGeotechMechanicsToolProviders } from '../adapters/tool/geotech-mechanics-tool-provider.js'
 import { EngineeringReportHost } from '../delivery/engineering-report-host.js'
 import { LocalKnowledgeStore } from '../knowledge/knowledge-store.js'
 import { buildLarkCliToolProvider } from '../adapters/tool/lark-cli-tool-provider.js'
@@ -796,6 +797,7 @@ export async function createKunServeRuntime(
       getIsolatedModelClient: () => modelClient,
       getDefaultModel: () => defaultModelClient.model
     }),
+    ...buildGeotechMechanicsToolProviders(),
     ...buildRailwiseToolProviders(engineeringService, surveyService, () => engineeringAi)
   ]
   const childRegistry = new CapabilityRegistry(baseToolProviders)

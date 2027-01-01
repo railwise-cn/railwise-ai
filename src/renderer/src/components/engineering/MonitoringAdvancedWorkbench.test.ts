@@ -68,6 +68,17 @@ describe('MonitoringAdvancedWorkbench', () => {
     expect(container.querySelectorAll('select')).toHaveLength(0)
     expect(container.querySelector('[data-testid="peck-summary-text"]')?.textContent).toContain('Peck')
 
+    // Tab 6: Deterministic Geotechnical Monitoring Mechanics Kernel (Wave A · M6)
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="monitoring-adv-tab-geotech-mechanics"]')!.click()
+    })
+    expect(container.querySelectorAll('select')).toHaveLength(0)
+    expect(container.querySelector('[data-testid="geotech-shield-svg"] svg')).not.toBeNull()
+    expect(container.querySelector('[data-testid="geotech-pit-svg"] svg')).not.toBeNull()
+    expect(container.querySelector('[data-testid="geotech-slope-svg"] svg')).not.toBeNull()
+    expect(container.querySelector('[data-testid="geotech-pit-stability-card"]')?.textContent).toContain('Kb=')
+    expect(container.querySelector('[data-testid="geotech-mechanics-disclaimer"]')?.textContent).toContain('不替代')
+
     // Tab 5: 9-Type Special Reports + Push to Write Workspace
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="monitoring-adv-tab-special-reports"]')!.click()
