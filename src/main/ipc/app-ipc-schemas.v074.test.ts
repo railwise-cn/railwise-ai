@@ -12,7 +12,8 @@ import {
   orgPackExportPayloadSchema,
   orgPackImportPayloadSchema,
   orgPackListPayloadSchema,
-  orgPackTogglePayloadSchema
+  orgPackTogglePayloadSchema,
+  runtimeRequestPayloadSchema
 } from './app-ipc-schemas'
 
 describe('v0.7.4 local knowledge IPC schemas', () => {
@@ -135,5 +136,31 @@ describe('v0.7.4 local knowledge IPC schemas', () => {
     expect(() => orgPackExportPayloadSchema.parse({ packId: 'p1', name: 'n', version: '1', docIds: [], outputPath: '/tmp/a.rwkb' })).toThrow()
     expect(() => orgPackTogglePayloadSchema.parse({ packId: 'p1', enabled: 'yes' })).toThrow()
     expect(() => orgPackImportPayloadSchema.parse({ archivePath: '   ' })).toThrow()
+  })
+
+  it('allowlists all Wave A M3/M4/M6 engineering report host, isolated review, confirmation gate, and geotech mechanics runtime routes', () => {
+    const allowed: Array<{ path: string; method: 'GET' | 'POST'; body?: string }> = [
+      { path: '/v1/engineering/reports/guardrails/check', method: 'POST', body: '{}' },
+      { path: '/v1/engineering/reports/host?projectId=proj-1', method: 'GET' },
+      { path: '/v1/engineering/reports/host', method: 'POST', body: '{}' },
+      { path: '/v1/engineering/reports/host/rep_1', method: 'GET' },
+      { path: '/v1/engineering/reports/host/rep_1/grounded-fields', method: 'POST', body: '{}' },
+      { path: '/v1/engineering/reports/host/rep_1/submit-narrative', method: 'POST', body: '{}' },
+      { path: '/v1/engineering/reports/host/rep_1/conflicts/cnf_1/resolve', method: 'POST', body: '{}' },
+      { path: '/v1/engineering/reports/host/rep_1/request-review', method: 'POST', body: '{}' },
+      { path: '/v1/engineering/reports/host/rep_1/isolated-review', method: 'POST', body: '{}' },
+      { path: '/v1/engineering/reports/host/rep_1/finalize', method: 'POST', body: '{}' },
+      { path: '/v1/engineering/plans/confirmation-gate', method: 'POST', body: '{}' },
+      { path: '/v1/engineering/monitoring/v070/geotech/shield-settlement', method: 'POST', body: '{}' },
+      { path: '/v1/engineering/monitoring/v070/geotech/pit-m-method', method: 'POST', body: '{}' },
+      { path: '/v1/engineering/monitoring/v070/geotech/pit-base-stability', method: 'POST', body: '{}' },
+      { path: '/v1/engineering/monitoring/v070/geotech/slope-stability', method: 'POST', body: '{}' }
+    ]
+    for (const req of allowed) {
+      expect(runtimeRequestPayloadSchema.parse(req)).toMatchObject({ path: req.path, method: req.method })
+    }
+    expect(() =>
+      runtimeRequestPayloadSchema.parse({ path: '/v1/engineering/reports/host/rep_1/isolated-review', method: 'DELETE' })
+    ).toThrow()
   })
 })

@@ -1017,9 +1017,9 @@ export function MonitoringAdvancedWorkbench({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,420px),1fr))] gap-4">
             {/* 1. Shield Tunneling Loganathan-Poulos & Peck */}
-            <div data-testid="geotech-shield-card" className="space-y-2.5 rounded-xl border border-ds-border-muted bg-ds-card p-4">
+            <div data-testid="geotech-shield-card" className="min-w-0 space-y-2.5 rounded-xl border border-ds-border-muted bg-ds-card p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-[13px] font-semibold text-ds-ink">
                   {isZh ? '1. 盾构地层沉降（Loganathan-Poulos 1998 & Peck）' : '1. Shield Tunnel Settlement (Loganathan-Poulos)'}
@@ -1054,14 +1054,14 @@ export function MonitoringAdvancedWorkbench({
               </div>
               <div
                 data-testid="geotech-shield-svg"
-                className="overflow-hidden rounded-lg border border-ds-border-muted bg-white p-1"
+                className="overflow-hidden rounded-lg border border-ds-border-muted bg-white p-1.5 [&>svg]:block [&>svg]:h-auto [&>svg]:w-full"
                 dangerouslySetInnerHTML={{ __html: geotechBundle.shield.svgChart }}
               />
               <p className="text-[11.5px] leading-relaxed text-ds-muted">{geotechBundle.shield.summaryZh}</p>
             </div>
 
             {/* 2. Foundation Pit m-Method FEM Servo Back-Analysis */}
-            <div data-testid="geotech-pit-mmethod-card" className="space-y-2.5 rounded-xl border border-ds-border-muted bg-ds-card p-4">
+            <div data-testid="geotech-pit-mmethod-card" className="min-w-0 space-y-2.5 rounded-xl border border-ds-border-muted bg-ds-card p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-[13px] font-semibold text-ds-ink">
                   {isZh ? '2. 基坑 m 法弹性地基梁测斜伺服反演' : '2. Pit m-Method FEM Servo Back-Analysis'}
@@ -1083,14 +1083,14 @@ export function MonitoringAdvancedWorkbench({
               </label>
               <div
                 data-testid="geotech-pit-svg"
-                className="overflow-hidden rounded-lg border border-ds-border-muted bg-white p-1"
+                className="overflow-hidden rounded-lg border border-ds-border-muted bg-white p-1.5 [&>svg]:block [&>svg]:h-auto [&>svg]:w-full"
                 dangerouslySetInnerHTML={{ __html: geotechBundle.pitMMethod.svgChart }}
               />
               <p className="text-[11.5px] leading-relaxed text-ds-muted">{geotechBundle.pitMMethod.summaryZh}</p>
             </div>
 
             {/* 3. Pit Base Heave / Artesian Uplift / Piping */}
-            <div data-testid="geotech-pit-stability-card" className="space-y-2.5 rounded-xl border border-ds-border-muted bg-ds-card p-4">
+            <div data-testid="geotech-pit-stability-card" className="min-w-0 space-y-2.5 rounded-xl border border-ds-border-muted bg-ds-card p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-[13px] font-semibold text-ds-ink">
                   {isZh ? '3. 基坑抗隆起 · 承压水抗突涌 · 抗管涌验算' : '3. Pit Heave / Uplift / Piping Stability'}
@@ -1140,7 +1140,7 @@ export function MonitoringAdvancedWorkbench({
             </div>
 
             {/* 4. Slope Stability: Swedish & Simplified Bishop */}
-            <div data-testid="geotech-slope-card" className="space-y-2.5 rounded-xl border border-ds-border-muted bg-ds-card p-4">
+            <div data-testid="geotech-slope-card" className="min-w-0 space-y-2.5 rounded-xl border border-ds-border-muted bg-ds-card p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-[13px] font-semibold text-ds-ink">
                   {isZh ? '4. 边坡稳定条分法（简化 Bishop & 瑞典法）' : '4. Slope Stability (Bishop & Swedish)'}
@@ -1181,7 +1181,7 @@ export function MonitoringAdvancedWorkbench({
               </div>
               <div
                 data-testid="geotech-slope-svg"
-                className="overflow-hidden rounded-lg border border-ds-border-muted bg-white p-1"
+                className="overflow-hidden rounded-lg border border-ds-border-muted bg-white p-1.5 [&>svg]:block [&>svg]:h-auto [&>svg]:w-full"
                 dangerouslySetInnerHTML={{ __html: geotechBundle.slope.svgChart }}
               />
               <p className="text-[11.5px] leading-relaxed text-ds-muted">{geotechBundle.slope.summaryZh}</p>
