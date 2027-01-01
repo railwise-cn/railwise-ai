@@ -40,6 +40,8 @@ jobs:
       - run: npm test
       - name: Verify Stable release workflow gates
         run: npm run test:release-gate
+      - name: Verify 84-probe AI Engineering Eval Gate
+        run: npm run test:ai-eval-gate
       - name: Website audit regression checks (offline fixtures)
         run: node --test scripts/website-surface-audit.test.mjs
       - name: Website canonical route inspection checks (offline fixtures)

@@ -53,6 +53,13 @@ import {
   type MonitoringSpecialReportResult,
   type MonitoringSpecialReportType
 } from '../../../../../kun/src/engineering/monitoring-special-reports'
+import {
+  evaluatePitBaseStability,
+  solveFoundationPitMMethod,
+  solveShieldTunnelSettlement,
+  solveSlopeStabilitySlices,
+  type PitSafetyGrade
+} from '../../../../../kun/src/engineering/geotech-monitoring-mechanics'
 
 export interface MonitoringAdvancedWorkbenchProps {
   projectId?: string
@@ -69,7 +76,7 @@ export interface MonitoringAdvancedWorkbenchProps {
   }) => Promise<void> | void
 }
 
-type WorkbenchTab = 'signal' | 'forecast' | 'datum' | 'profile-clearance' | 'special-reports'
+type WorkbenchTab = 'signal' | 'forecast' | 'datum' | 'profile-clearance' | 'geotech-mechanics' | 'special-reports'
 
 function buildDemoSignalSamples(): MonitoringSignalSample[] {
   return Array.from({ length: 36 }, (_, i) => {
@@ -363,6 +370,81 @@ export function MonitoringAdvancedWorkbench({
     return { profile, peck, heatmap, clearance, tqi, inclinometer, incSvg: buildInclinometerDepthSvg(inclinometer), saa }
   }, [cantMm, curveRadiusM, templateType, vehicleType])
 
+  // Tab 6: Deterministic Geotechnical Monitoring Mechanics Kernel (Wave A · M6)
+  const [geotechSafetyGrade, setGeotechSafetyGrade] = useState<PitSafetyGrade>(1)
+  const [shieldGroundLossPct, setShieldGroundLossPct] = useState<number>(1.35)
+  const [shieldEvalDepthM, setShieldEvalDepthM] = useState<number>(0)
+  const [pitExcavationDepthM, setPitExcavationDepthM] = useState<number>(12)
+  const [pitArtesianHeadM, setPitArtesianHeadM] = useState<number>(12)
+  const [slopeAngleDeg, setSlopeAngleDeg] = useState<number>(35)
+  const [slopeRu, setSlopeRu] = useState<number>(0.15)
+
+  const geotechBundle = useMemo(() => {
+    const shield = solveShieldTunnelSettlement({
+      tunnelDiameterM: 6.2,
+      axisDepthM: 18,
+      evalDepthM: shieldEvalDepthM,
+      poissonRatio: 0.45,
+      groundLossPct: shieldGroundLossPct,
+      controlLimitMm: 20
+    })
+
+    const pitBaseSpec = {
+      excavationDepthM: pitExcavationDepthM,
+      embedmentDepthM: 10,
+      wallEiKnM2PerM: 1.2e6,
+      soilUnitWeightKnM3: 18.5,
+      cohesionKpa: 14,
+      frictionAngleDeg: 18,
+      surchargeKpa: 20,
+      struts: [
+        { depthM: 2.0, stiffnessKnPerM2: 45_000, prestressKnPerM: 80 },
+        { depthM: 7.0, stiffnessKnPerM2: 65_000, prestressKnPerM: 120 }
+      ]
+    }
+    const syntheticMeasured = solveFoundationPitMMethod({ ...pitBaseSpec, initialMKnPerM4: 3800 }).profile
+      .filter((_, i) => i % 4 === 0)
+      .map((node) => ({ depthM: node.depthM, deflectionMm: node.deflectionMm }))
+    const pitMMethod = solveFoundationPitMMethod({
+      ...pitBaseSpec,
+      initialMKnPerM4: 2000,
+      measuredInclinometer: syntheticMeasured
+    })
+
+    const pitStability = evaluatePitBaseStability({
+      safetyGrade: geotechSafetyGrade,
+      excavationDepthM: pitExcavationDepthM,
+      embedmentDepthM: 11,
+      unitWeightAboveKnM3: 18.5,
+      unitWeightBelowKnM3: 19.0,
+      cohesionKpa: 16,
+      frictionAngleDeg: 18,
+      surchargeKpa: 20,
+      artesianUplift: {
+        soilCoverThicknessM: 9.0,
+        coverUnitWeightKnM3: 19.0,
+        artesianHeadAboveAquiferTopM: pitArtesianHeadM
+      },
+      pipingSeepage: {
+        headDifferenceM: Math.max(4, pitExcavationDepthM - 3),
+        saturatedUnitWeightKnM3: 19.5,
+        cutoffEmbedmentM: 11
+      }
+    })
+
+    const slope = solveSlopeStabilitySlices({
+      safetyGrade: geotechSafetyGrade,
+      slopeHeightM: 10,
+      slopeAngleDeg,
+      unitWeightKnM3: 19.5,
+      cohesionKpa: 18,
+      frictionAngleDeg: 22,
+      porePressureRatioRu: slopeRu
+    })
+
+    return { shield, pitMMethod, pitStability, slope }
+  }, [geotechSafetyGrade, pitArtesianHeadM, pitExcavationDepthM, shieldEvalDepthM, shieldGroundLossPct, slopeAngleDeg, slopeRu])
+
   // Tab 5: 9-Type Monitoring Special Reports
   const [reportType, setReportType] = useState<MonitoringSpecialReportType>('monthly')
   const [showReportSource, setShowReportSource] = useState(false)
@@ -486,6 +568,7 @@ export function MonitoringAdvancedWorkbench({
     { id: 'forecast', label: isZh ? '多模型预测' : 'Multi-Model Forecast', icon: TrendingUp },
     { id: 'datum', label: isZh ? '基准网稳定性' : 'Datum Stability', icon: Compass },
     { id: 'profile-clearance', label: isZh ? 'Peck · 限界 · TQI · 测斜' : 'Peck / Clearance / TQI', icon: Layers },
+    { id: 'geotech-mechanics', label: isZh ? '岩土力学反演' : 'Geotech Mechanics', icon: Activity },
     { id: 'special-reports', label: isZh ? '9 类监测专报直出' : '9-Type Special Reports', icon: FileText }
   ]
 
@@ -905,6 +988,209 @@ export function MonitoringAdvancedWorkbench({
               <p className="text-[11px] text-ds-muted">{profileClearanceBundle.saa.summaryZh}</p>
             </div>
           </div>
+        </div>
+      ) : null}
+
+      {/* TAB 6: Deterministic Geotechnical Monitoring Mechanics Kernel (Wave A · M6) */}
+      {activeTab === 'geotech-mechanics' ? (
+        <div data-testid="monitoring-adv-panel-geotech-mechanics" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-ds-border-muted bg-ds-subtle px-3.5 py-2.5 text-[12px]">
+            <span className="font-medium text-ds-ink">
+              {isZh ? '基坑 / 边坡安全等级（JGJ 120 / GB 50330）：' : 'Safety Grade (JGJ 120 / GB 50330):'}
+            </span>
+            <div className="flex items-center gap-1.5">
+              {([1, 2, 3] as PitSafetyGrade[]).map((grade) => (
+                <button
+                  key={grade}
+                  type="button"
+                  data-testid={`geotech-grade-${grade}`}
+                  onClick={() => setGeotechSafetyGrade(grade)}
+                  className={`h-7 rounded-md px-2.5 text-[11.5px] font-medium transition ${
+                    geotechSafetyGrade === grade
+                      ? 'bg-accent text-white'
+                      : 'border border-ds-border bg-ds-card text-ds-ink hover:bg-ds-hover'
+                  }`}
+                >
+                  {isZh ? `${grade} 级` : `Grade ${grade}`}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {/* 1. Shield Tunneling Loganathan-Poulos & Peck */}
+            <div data-testid="geotech-shield-card" className="space-y-2.5 rounded-xl border border-ds-border-muted bg-ds-card p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-[13px] font-semibold text-ds-ink">
+                  {isZh ? '1. 盾构地层沉降（Loganathan-Poulos 1998 & Peck）' : '1. Shield Tunnel Settlement (Loganathan-Poulos)'}
+                </h3>
+                <span className="rounded bg-blue-500/12 px-2 py-0.5 font-mono text-[11px] font-semibold text-blue-700 dark:text-blue-300">
+                  Smax={geotechBundle.shield.maxSettlementMm.toFixed(2)} mm
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-[11.5px]">
+                <label className="flex flex-col gap-1 text-ds-muted">
+                  <span>{isZh ? `地层损失率 V_L：${shieldGroundLossPct.toFixed(2)}%` : `Ground Loss V_L: ${shieldGroundLossPct.toFixed(2)}%`}</span>
+                  <input
+                    type="range"
+                    min="0.4"
+                    max="3.0"
+                    step="0.05"
+                    value={shieldGroundLossPct}
+                    onChange={(e) => setShieldGroundLossPct(Number(e.target.value))}
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-ds-muted">
+                  <span>{isZh ? `评价深度 z：${shieldEvalDepthM.toFixed(1)} m` : `Eval Depth z: ${shieldEvalDepthM.toFixed(1)} m`}</span>
+                  <input
+                    type="range"
+                    min="0"
+                    max="10"
+                    step="0.5"
+                    value={shieldEvalDepthM}
+                    onChange={(e) => setShieldEvalDepthM(Number(e.target.value))}
+                  />
+                </label>
+              </div>
+              <div
+                data-testid="geotech-shield-svg"
+                className="overflow-hidden rounded-lg border border-ds-border-muted bg-white p-1"
+                dangerouslySetInnerHTML={{ __html: geotechBundle.shield.svgChart }}
+              />
+              <p className="text-[11.5px] leading-relaxed text-ds-muted">{geotechBundle.shield.summaryZh}</p>
+            </div>
+
+            {/* 2. Foundation Pit m-Method FEM Servo Back-Analysis */}
+            <div data-testid="geotech-pit-mmethod-card" className="space-y-2.5 rounded-xl border border-ds-border-muted bg-ds-card p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-[13px] font-semibold text-ds-ink">
+                  {isZh ? '2. 基坑 m 法弹性地基梁测斜伺服反演' : '2. Pit m-Method FEM Servo Back-Analysis'}
+                </h3>
+                <span className="rounded bg-indigo-500/12 px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                  m*={geotechBundle.pitMMethod.calibratedMKnPerM4.toFixed(0)} kN/m⁴
+                </span>
+              </div>
+              <label className="flex flex-col gap-1 text-[11.5px] text-ds-muted">
+                <span>{isZh ? `基坑开挖深度 h：${pitExcavationDepthM.toFixed(1)} m` : `Excavation Depth h: ${pitExcavationDepthM.toFixed(1)} m`}</span>
+                <input
+                  type="range"
+                  min="6"
+                  max="18"
+                  step="0.5"
+                  value={pitExcavationDepthM}
+                  onChange={(e) => setPitExcavationDepthM(Number(e.target.value))}
+                />
+              </label>
+              <div
+                data-testid="geotech-pit-svg"
+                className="overflow-hidden rounded-lg border border-ds-border-muted bg-white p-1"
+                dangerouslySetInnerHTML={{ __html: geotechBundle.pitMMethod.svgChart }}
+              />
+              <p className="text-[11.5px] leading-relaxed text-ds-muted">{geotechBundle.pitMMethod.summaryZh}</p>
+            </div>
+
+            {/* 3. Pit Base Heave / Artesian Uplift / Piping */}
+            <div data-testid="geotech-pit-stability-card" className="space-y-2.5 rounded-xl border border-ds-border-muted bg-ds-card p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-[13px] font-semibold text-ds-ink">
+                  {isZh ? '3. 基坑抗隆起 · 承压水抗突涌 · 抗管涌验算' : '3. Pit Heave / Uplift / Piping Stability'}
+                </h3>
+                <span
+                  className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
+                    geotechBundle.pitStability.allPassed
+                      ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
+                      : 'bg-red-500/15 text-red-700 dark:text-red-300'
+                  }`}
+                >
+                  {geotechBundle.pitStability.allPassed ? (isZh ? '三项满足' : 'All Passed') : (isZh ? '存在超限预警' : 'Alert')}
+                </span>
+              </div>
+              <label className="flex flex-col gap-1 text-[11.5px] text-ds-muted">
+                <span>{isZh ? `承压水头 H_w：${pitArtesianHeadM.toFixed(1)} m` : `Artesian Head H_w: ${pitArtesianHeadM.toFixed(1)} m`}</span>
+                <input
+                  type="range"
+                  min="6"
+                  max="20"
+                  step="0.5"
+                  value={pitArtesianHeadM}
+                  onChange={(e) => setPitArtesianHeadM(Number(e.target.value))}
+                />
+              </label>
+              <div className="grid grid-cols-3 gap-2 text-center">
+                {[geotechBundle.pitStability.heave, geotechBundle.pitStability.artesianUplift, geotechBundle.pitStability.pipingSeepage]
+                  .filter((it): it is NonNullable<typeof it> => Boolean(it))
+                  .map((item) => (
+                    <div
+                      key={item.symbol}
+                      className={`rounded-lg border p-2 ${
+                        item.passed
+                          ? 'border-emerald-500/30 bg-emerald-500/5'
+                          : 'border-red-500/40 bg-red-500/8'
+                      }`}
+                    >
+                      <div className="text-[10.5px] text-ds-muted">{item.nameZh}</div>
+                      <div className="mt-0.5 font-mono text-[14px] font-bold text-ds-ink">
+                        {item.symbol}={item.computedFactor.toFixed(2)}
+                      </div>
+                      <div className="text-[10px] text-ds-muted">≥ {item.requiredMinimum.toFixed(2)}</div>
+                    </div>
+                  ))}
+              </div>
+              <p className="text-[11.5px] leading-relaxed text-ds-muted">{geotechBundle.pitStability.summaryZh}</p>
+            </div>
+
+            {/* 4. Slope Stability: Swedish & Simplified Bishop */}
+            <div data-testid="geotech-slope-card" className="space-y-2.5 rounded-xl border border-ds-border-muted bg-ds-card p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-[13px] font-semibold text-ds-ink">
+                  {isZh ? '4. 边坡稳定条分法（简化 Bishop & 瑞典法）' : '4. Slope Stability (Bishop & Swedish)'}
+                </h3>
+                <span
+                  className={`rounded px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                    geotechBundle.slope.passed
+                      ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
+                      : 'bg-red-500/15 text-red-700 dark:text-red-300'
+                  }`}
+                >
+                  Bishop Fs={geotechBundle.slope.bishopFs.toFixed(3)}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-[11.5px]">
+                <label className="flex flex-col gap-1 text-ds-muted">
+                  <span>{isZh ? `坡角 β：${slopeAngleDeg}°` : `Slope Angle β: ${slopeAngleDeg}°`}</span>
+                  <input
+                    type="range"
+                    min="20"
+                    max="60"
+                    step="1"
+                    value={slopeAngleDeg}
+                    onChange={(e) => setSlopeAngleDeg(Number(e.target.value))}
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-ds-muted">
+                  <span>{isZh ? `孔隙水压比 r_u：${slopeRu.toFixed(2)}` : `Pore Ratio r_u: ${slopeRu.toFixed(2)}`}</span>
+                  <input
+                    type="range"
+                    min="0"
+                    max="0.45"
+                    step="0.05"
+                    value={slopeRu}
+                    onChange={(e) => setSlopeRu(Number(e.target.value))}
+                  />
+                </label>
+              </div>
+              <div
+                data-testid="geotech-slope-svg"
+                className="overflow-hidden rounded-lg border border-ds-border-muted bg-white p-1"
+                dangerouslySetInnerHTML={{ __html: geotechBundle.slope.svgChart }}
+              />
+              <p className="text-[11.5px] leading-relaxed text-ds-muted">{geotechBundle.slope.summaryZh}</p>
+            </div>
+          </div>
+
+          <p data-testid="geotech-mechanics-disclaimer" className="text-[11px] text-ds-muted">
+            {geotechBundle.shield.disclaimer}
+          </p>
         </div>
       ) : null}
 

@@ -15,6 +15,11 @@ import {
   type ReportReviewSummaryV1 as ReportReviewSummary
 } from '../contracts/engineering-report-host.js'
 import { evaluateNarrativeGuardrails } from './narrative-guardrails.js'
+import {
+  runIsolatedEngineeringReview,
+  type IsolatedEngineeringReviewPacket,
+  type RunIsolatedEngineeringReviewOptions
+} from './isolated-engineering-reviewer.js'
 
 export class EngineeringReportHostError extends Error {
   constructor(
@@ -496,6 +501,54 @@ export class EngineeringReportHost {
     })
     await this.persist(next)
     return next
+  }
+
+  /**
+   * Run physically isolated independent review ("编审分离") directly on a guarded or review_pending report.
+   * Automatically advances guarded -> review_pending -> reviewed (or draft if blocked).
+   */
+  async runIsolatedReview(
+    reportId: string,
+    input: {
+      expectedRevision: number
+      actor?: string
+    } & RunIsolatedEngineeringReviewOptions
+  ): Promise<{ state: EngineeringReportStateV1; packet: IsolatedEngineeringReviewPacket; review: ReportReviewSummary }> {
+    const current = this.requireReport(reportId)
+    this.assertRevision(current, input.expectedRevision)
+    if (current.status === 'finalized') {
+      throw new EngineeringReportHostError('invalid_transition', '已定稿报告无需重复复核。')
+    }
+    if (current.conflicts.some((c) => c.status === 'open')) {
+      throw new EngineeringReportHostError('invalid_transition', '存在未裁决数值冲突，请先裁决后再发起独立复核。')
+    }
+    let working = current
+    if (working.status === 'guarded') {
+      working = await this.requestReview(reportId, {
+        expectedRevision: working.revision,
+        actor: input.actor ?? 'engineer'
+      })
+    } else if (working.status !== 'review_pending') {
+      throw new EngineeringReportHostError(
+        'invalid_transition',
+        `当前状态为 ${working.status}，必须先通过 4 层硬护栏（guarded）后才可发起独立复核。`
+      )
+    }
+
+    const { packet, review } = await runIsolatedEngineeringReview(working, {
+      modelClient: input.modelClient,
+      model: input.model,
+      providerId: input.providerId,
+      useLlm: input.useLlm,
+      signal: input.signal,
+      nowIso: this.nowIso
+    })
+    const updated = await this.recordReview(reportId, {
+      expectedRevision: working.revision,
+      review,
+      actor: input.actor ?? review.reviewerMode
+    })
+    return { state: updated, packet, review }
   }
 
   async finalizeReport(

@@ -16,6 +16,7 @@ import {
   EngineeringReportHostError
 } from '../../delivery/engineering-report-host.js'
 import { evaluateNarrativeGuardrails } from '../../delivery/narrative-guardrails.js'
+import { evaluatePreExecutionGate } from '../../delivery/pre-execution-confirmation-gate.js'
 
 const fallbackHosts = new WeakMap<ServerRuntime, EngineeringReportHost>()
 
@@ -64,6 +65,14 @@ const requestReviewBodySchema = z.object({
   actor: z.string().trim().min(1).max(120).optional()
 }).strict()
 
+const isolatedReviewBodySchema = z.object({
+  expectedRevision: z.number().int().positive(),
+  useLlm: z.boolean().optional(),
+  model: z.string().trim().min(1).max(200).optional(),
+  providerId: z.string().trim().min(1).max(120).optional(),
+  actor: z.string().trim().min(1).max(120).optional()
+}).strict()
+
 const finalizeBodySchema = z.object({
   expectedRevision: z.number().int().positive(),
   confirmedByHuman: z.boolean(),
@@ -96,6 +105,18 @@ export function registerEngineeringReportHostRoutes(
     }
     const evaluation = await evaluateNarrativeGuardrails(parsed.data)
     return jsonResponse(evaluation)
+  })
+
+  router.add('POST', '/v1/engineering/plans/confirmation-gate', async (request) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    const body = await readJsonBody(request, 1024 * 1024)
+    if (!body.ok) return body.response
+    try {
+      const gate = evaluatePreExecutionGate(body.value)
+      return jsonResponse({ gate })
+    } catch (error) {
+      return mapHostError(error)
+    }
   })
 
   router.add('GET', base, async (request) => {
@@ -175,6 +196,31 @@ export function registerEngineeringReportHostRoutes(
       const parsed = requestReviewBodySchema.parse(body.value)
       const report = await getHost(runtime).requestReview(ctx.params.id, parsed)
       return jsonResponse({ report })
+    } catch (error) {
+      return mapHostError(error)
+    }
+  })
+
+  router.add('POST', `${base}/:id/isolated-review`, async (request, ctx) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    const body = await readJsonBody(request)
+    if (!body.ok) return body.response
+    try {
+      const parsed = isolatedReviewBodySchema.parse(body.value)
+      const result = await getHost(runtime).runIsolatedReview(ctx.params.id, {
+        expectedRevision: parsed.expectedRevision,
+        useLlm: parsed.useLlm,
+        model: parsed.model ?? runtime.isolatedReviewDefaultModel,
+        providerId: parsed.providerId,
+        modelClient: runtime.isolatedReviewModelClient,
+        actor: parsed.actor
+      })
+      return jsonResponse({
+        report: result.state,
+        review: result.review,
+        packetSha256: result.packet.packetSha256,
+        authorThreadHistoryIncluded: result.packet.authorThreadHistoryIncluded
+      })
     } catch (error) {
       return mapHostError(error)
     }

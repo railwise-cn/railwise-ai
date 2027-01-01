@@ -69,6 +69,7 @@ export function EngineeringReportGuardrailPanel({
   const [reports, setReports] = useState<EngineeringReportStateV1[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const [reviewing, setReviewing] = useState(false)
   const [busyConflictId, setBusyConflictId] = useState<string | null>(null)
   const [draftNoteTarget, setDraftNoteTarget] = useState<string | null>(null)
   const [draftNote, setDraftNote] = useState('')
@@ -133,6 +134,26 @@ export function EngineeringReportGuardrailPanel({
     }
   }
 
+  const handleRunIsolatedReview = async (report: EngineeringReportStateV1): Promise<void> => {
+    setReviewing(true)
+    setErrorMsg(null)
+    try {
+      const res = await request<{ report: EngineeringReportStateV1 }>(
+        `/v1/engineering/reports/host/${encodeURIComponent(report.reportId)}/isolated-review`,
+        'POST',
+        { expectedRevision: report.revision }
+      )
+      if (res?.report) {
+        setReports((prev) => prev.map((item) => (item.reportId === res.report.reportId ? res.report : item)))
+        onStateChanged?.(res.report)
+      }
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : (zh ? '独立复核执行失败' : 'Isolated review failed'))
+    } finally {
+      setReviewing(false)
+    }
+  }
+
   if (!runtimeReady || (!loading && reports.length === 0 && !errorMsg)) {
     return null
   }
@@ -166,16 +187,30 @@ export function EngineeringReportGuardrailPanel({
             </span>
           ) : null}
         </div>
-        <button
-          type="button"
-          data-testid="report-host-refresh-btn"
-          disabled={loading}
-          onClick={() => void refresh()}
-          className="inline-flex h-7 items-center gap-1 rounded-md border border-ds-border bg-ds-main px-2 text-[11px] text-ds-muted transition hover:text-ds-ink disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-          <span>{zh ? '刷新状态' : 'Refresh'}</span>
-        </button>
+        <div className="flex items-center gap-1.5">
+          {activeReport && (activeReport.status === 'guarded' || activeReport.status === 'review_pending') ? (
+            <button
+              type="button"
+              data-testid="report-host-isolated-review-btn"
+              disabled={reviewing || loading}
+              onClick={() => void handleRunIsolatedReview(activeReport)}
+              className="inline-flex h-7 items-center gap-1 rounded-md bg-indigo-600 px-2.5 text-[11px] font-medium text-white transition hover:bg-indigo-700 disabled:opacity-50"
+            >
+              <FileCheck2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{reviewing ? (zh ? '独立复核中…' : 'Reviewing…') : (zh ? '发起独立复核（编审分离）' : 'Run Isolated Review')}</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            data-testid="report-host-refresh-btn"
+            disabled={loading}
+            onClick={() => void refresh()}
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-ds-border bg-ds-main px-2 text-[11px] text-ds-muted transition hover:text-ds-ink disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            <span>{zh ? '刷新状态' : 'Refresh'}</span>
+          </button>
+        </div>
       </div>
 
       {errorMsg ? (
@@ -314,13 +349,28 @@ export function EngineeringReportGuardrailPanel({
 
           {activeReport.reviewSummary ? (
             <div data-testid="report-host-review-summary" className="rounded-lg border border-indigo-500/25 bg-indigo-500/5 px-3 py-2 text-[11.5px]">
-              <div className="flex items-center gap-1.5 font-semibold text-indigo-800 dark:text-indigo-200">
+              <div className="flex flex-wrap items-center gap-1.5 font-semibold text-indigo-800 dark:text-indigo-200">
                 <FileCheck2 className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>
                   {zh ? '独立复核摘要（编审分离）' : 'Isolated Reviewer Summary'} · {activeReport.reviewSummary.verdict}
                 </span>
+                {activeReport.reviewSummary.isolatedContextVerified ? (
+                  <span className="rounded bg-indigo-600/15 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 dark:text-indigo-300">
+                    {zh ? '上下文物理隔离已验证' : 'Isolated Context Verified'}
+                  </span>
+                ) : null}
               </div>
               <p className="mt-1 text-ds-ink">{activeReport.reviewSummary.summary}</p>
+              {activeReport.reviewSummary.findings.length > 0 ? (
+                <ul className="mt-1.5 space-y-1 border-t border-indigo-500/15 pt-1.5">
+                  {activeReport.reviewSummary.findings.map((finding) => (
+                    <li key={finding.id} className="text-[11px] text-ds-ink">
+                      <span className="font-semibold">[{finding.severity}]</span> {finding.title}
+                      {finding.suggestion ? <span className="text-ds-muted"> — {finding.suggestion}</span> : null}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
             </div>
           ) : null}
 

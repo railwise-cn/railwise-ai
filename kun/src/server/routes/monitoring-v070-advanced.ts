@@ -79,6 +79,16 @@ import {
   MONITORING_SPECIAL_REPORT_CATALOG,
   type MonitoringSpecialReportInput
 } from '../../engineering/monitoring-special-reports.js'
+import {
+  evaluatePitBaseStability,
+  solveFoundationPitMMethod,
+  solveShieldTunnelSettlement,
+  solveSlopeStabilitySlices,
+  type FoundationPitMMethodInput,
+  type PitBaseStabilityInput,
+  type ShieldTunnelSettlementInput,
+  type SlopeStabilityInput
+} from '../../engineering/geotech-monitoring-mechanics.js'
 
 const runtimeAlarmStores = new WeakMap<ServerRuntime, AlarmLedgerStore>()
 
@@ -518,6 +528,55 @@ export function registerMonitoringAdvancedRoutes(router: Router, runtime: Server
       return jsonResponse({ ok: true, report })
     } catch (error) {
       return ERRORS.validation(error instanceof Error ? error.message : 'special report generation failed')
+    }
+  })
+
+  // 9. Deterministic Geotechnical Monitoring Mechanics Kernel (Wave A · M6)
+  router.add('POST', `${base}/geotech/shield-settlement`, async (request) => {
+    if (!authorizeRequest(request, runtime)) return ERRORS.unauthorized()
+    const body = await readJsonBody(request, 2 * 1024 * 1024)
+    if (!body.ok) return body.response
+    try {
+      const result = solveShieldTunnelSettlement(body.value as ShieldTunnelSettlementInput)
+      return jsonResponse({ ok: true, result })
+    } catch (error) {
+      return ERRORS.validation(error instanceof Error ? error.message : 'shield settlement calculation failed')
+    }
+  })
+
+  router.add('POST', `${base}/geotech/pit-m-method`, async (request) => {
+    if (!authorizeRequest(request, runtime)) return ERRORS.unauthorized()
+    const body = await readJsonBody(request, 2 * 1024 * 1024)
+    if (!body.ok) return body.response
+    try {
+      const result = solveFoundationPitMMethod(body.value as FoundationPitMMethodInput)
+      return jsonResponse({ ok: true, result })
+    } catch (error) {
+      return ERRORS.validation(error instanceof Error ? error.message : 'pit m-method calculation failed')
+    }
+  })
+
+  router.add('POST', `${base}/geotech/pit-base-stability`, async (request) => {
+    if (!authorizeRequest(request, runtime)) return ERRORS.unauthorized()
+    const body = await readJsonBody(request, 2 * 1024 * 1024)
+    if (!body.ok) return body.response
+    try {
+      const result = evaluatePitBaseStability(body.value as PitBaseStabilityInput)
+      return jsonResponse({ ok: true, result })
+    } catch (error) {
+      return ERRORS.validation(error instanceof Error ? error.message : 'pit base stability check failed')
+    }
+  })
+
+  router.add('POST', `${base}/geotech/slope-stability`, async (request) => {
+    if (!authorizeRequest(request, runtime)) return ERRORS.unauthorized()
+    const body = await readJsonBody(request, 2 * 1024 * 1024)
+    if (!body.ok) return body.response
+    try {
+      const result = solveSlopeStabilitySlices(body.value as SlopeStabilityInput)
+      return jsonResponse({ ok: true, result })
+    } catch (error) {
+      return ERRORS.validation(error instanceof Error ? error.message : 'slope stability calculation failed')
     }
   })
 }

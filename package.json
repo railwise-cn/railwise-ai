@@ -21,6 +21,7 @@
     "test:watch": "vitest",
     "test:stability": "node ./scripts/stability-cycle.mjs",
     "test:release-gate": "node --test ./scripts/release-gate.test.mjs",
+    "test:ai-eval-gate": "node ./scripts/run-ai-eval-gate.mjs",
     "test:managed-tools:live": "node ./scripts/run-managed-tool-live-test.cjs",
     "openspec": "openspec",
     "openspec:validate": "openspec validate --all --strict --no-interactive",

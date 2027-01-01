@@ -10,3 +10,13 @@
     grid-template-columns: minmax(0, 1fr) 340px;
   }
 }
+
+/* Native <dialog> modal scroll containment (Modern Web Guidance) */
+dialog.engineering-confirm-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.engineering-confirm-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}

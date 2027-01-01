@@ -40,6 +40,12 @@ const reportGetStateSchema = z.object({
   projectId: z.string().trim().min(1).max(128).optional()
 }).strict()
 
+const reportRunIsolatedReviewSchema = z.object({
+  reportId: z.string().trim().min(1).max(128),
+  expectedRevision: z.number().int().positive(),
+  useLlm: z.boolean().optional()
+}).strict()
+
 function formatHostError(error: unknown): { error: string; code?: string } {
   if (error instanceof EngineeringReportHostError) {
     return { error: error.message, code: error.code }
@@ -48,7 +54,11 @@ function formatHostError(error: unknown): { error: string; code?: string } {
 }
 
 export function buildEngineeringReportHostToolProviders(
-  getHost: () => EngineeringReportHost
+  getHost: () => EngineeringReportHost,
+  options: {
+    getIsolatedModelClient?: () => import('../../ports/model-client.js').ModelClient | undefined
+    getDefaultModel?: () => string | undefined
+  } = {}
 ): CapabilityToolProvider[] {
   const createHostTool = LocalToolHost.defineTool({
     name: 'report_create_host',
@@ -145,13 +155,45 @@ export function buildEngineeringReportHostToolProviders(
     }
   })
 
+  const runIsolatedReviewTool = LocalToolHost.defineTool({
+    name: 'report_run_isolated_review',
+    description:
+      'Trigger a physically isolated independent engineering review ("编审分离") with ZERO authoring conversation history. Evaluates grounded data provenance, narrative, guardrails, and cited standards, and records an AI-assisted review summary with mandatory disclaimer.',
+    inputSchema: z.toJSONSchema(reportRunIsolatedReviewSchema),
+    policy: 'auto',
+    shouldAdvertiseInCatalog: () => true,
+    execute: async (rawArgs, context) => {
+      try {
+        const parsed = reportRunIsolatedReviewSchema.parse(rawArgs)
+        const result = await getHost().runIsolatedReview(parsed.reportId, {
+          expectedRevision: parsed.expectedRevision,
+          modelClient: options.getIsolatedModelClient?.(),
+          model: options.getDefaultModel?.(),
+          useLlm: parsed.useLlm,
+          signal: context.abortSignal,
+          actor: 'isolated_reviewer'
+        })
+        return {
+          output: {
+            report: result.state,
+            review: result.review,
+            isolatedContextVerified: result.review.isolatedContextVerified,
+            packetSha256: result.packet.packetSha256
+          }
+        }
+      } catch (error) {
+        return { output: formatHostError(error), isError: true }
+      }
+    }
+  })
+
   return [
     {
       id: 'engineering-report-host',
       kind: 'built-in',
       enabled: true,
       available: true,
-      tools: [createHostTool, submitNarrativeTool, resolveConflictTool, getStateTool]
+      tools: [createHostTool, submitNarrativeTool, resolveConflictTool, runIsolatedReviewTool, getStateTool]
     }
   ]
 }

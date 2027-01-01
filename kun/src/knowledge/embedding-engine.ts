@@ -28,7 +28,7 @@ const DOMAIN_CONCEPT_CLUSTERS: ReadonlyArray<{ id: string; terms: readonly strin
   { id: 'c_geology', terms: ['地勘', '勘察', '钻孔', '软土', '淤泥', '淤泥质黏土', '粉砂', '砂层', '液化', '地下水位', 'borehole', 'clay', 'strata'] },
   { id: 'c_track_geom', terms: ['轨距', '高低', '轨向', '水平', '三角坑', 'tqi', '道床', '轨道几何', '限界', 'track', 'gauge'] },
   { id: 'c_instruments', terms: ['全站仪', '静力水准', '自动化监测', '测斜仪', '轴力计', '钢筋计', '水位计', '孔隙水压力', '三维激光扫描', 'prism'] },
-  { id: 'c_peck', terms: ['peck', '佩克', '沉降槽宽度', '地层损失率', '高斯曲线', '反弯点', 'loganathan'] },
+  { id: 'c_peck', terms: ['peck', '佩克', '沉降槽', '沉降槽宽度', '地层损失', '地层损失率', '高斯曲线', '高斯沉降槽', '反弯点', 'loganathan'] },
   { id: 'c_fem', terms: ['m法', '弹性地基梁', '有限元', '伺服反演', '反分析', '基床系数', 'winkler', 'fem', 'modulus'] },
   { id: 'c_tender', terms: ['招标', '投标', '技术标', '评分标准', '响应矩阵', '废标', '资质', '实施方案', 'tender', 'bid'] },
   { id: 'c_report', terms: ['日报', '周报', '月报', '快报', '穿越快报', '总结报告', '监测报告', '成果表', '评审回复'] },
