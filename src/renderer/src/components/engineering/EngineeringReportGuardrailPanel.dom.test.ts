@@ -1,0 +1,142 @@
+// @vitest-environment happy-dom
+import { act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { EngineeringReportGuardrailPanel } from './EngineeringReportGuardrailPanel'
+import {
+  MANDATORY_AI_ENGINEERING_DISCLAIMER_ZH,
+  type EngineeringReportStateV1
+} from '../../../../../kun/src/contracts/engineering-report-host'
+
+let container: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+})
+
+afterEach(async () => {
+  if (root) await act(async () => root.unmount())
+  container?.remove()
+})
+
+describe('EngineeringReportGuardrailPanel', () => {
+  it('displays open numeric conflict, resolves via deterministic computed value, and renders guardrail findings inside native details', async () => {
+    const initialReport: EngineeringReportStateV1 = {
+      schemaVersion: 1,
+      reportId: 'rep_dom_01',
+      projectId: 'proj_dom_01',
+      title: '地铁保护区第12期监测报告',
+      revision: 2,
+      status: 'conflict_pending',
+      groundedFields: [
+        {
+          fieldKey: 'max_settlement',
+          label: '最大累计沉降',
+          unit: 'mm',
+          computedValue: -12.4,
+          sourceKind: 'computation',
+          sourceRef: 'analysis:ana_12:ZQT-01'
+        }
+      ],
+      allowedStandardCodes: [],
+      narrativeMarkdown: '本期最大累计沉降为 -16.8 mm。',
+      lastGuardrailReport: {
+        schemaVersion: 1,
+        passed: false,
+        blockingCount: 1,
+        warningCount: 0,
+        violations: [
+          {
+            id: 'num_1',
+            kind: 'UNGROUNDED_NUMBER',
+            severity: 'blocking',
+            matchedText: '-16.8 mm',
+            message: '字段「最大累计沉降」叙述值与计算值不一致。',
+            lineNumber: 1,
+            fieldKey: 'max_settlement',
+            expectedValue: -12.4,
+            actualValue: -16.8
+          }
+        ],
+        checkedAt: '2027-01-01T12:00:00Z'
+      },
+      conflicts: [
+        {
+          id: 'cnf_2_1',
+          fieldKey: 'max_settlement',
+          label: '最大累计沉降',
+          unit: 'mm',
+          computedValue: -12.4,
+          computedSourceRef: 'analysis:ana_12:ZQT-01',
+          draftedValue: -16.8,
+          draftedMatchedText: '-16.8 mm',
+          draftedExcerpt: '本期最大累计沉降为 -16.8 mm。',
+          lineNumber: 1,
+          status: 'open'
+        }
+      ],
+      reviewSummary: null,
+      disclaimerText: MANDATORY_AI_ENGINEERING_DISCLAIMER_ZH,
+      history: [
+        { revision: 1, action: 'created', status: 'draft', actor: 'engineer', timestamp: '2027-01-01T12:00:00Z' }
+      ],
+      createdAt: '2027-01-01T12:00:00Z',
+      updatedAt: '2027-01-01T12:00:00Z'
+    }
+
+    const resolvedReport: EngineeringReportStateV1 = {
+      ...initialReport,
+      revision: 3,
+      status: 'guarded',
+      narrativeMarkdown: '本期最大累计沉降为 -12.4 mm。',
+      lastGuardrailReport: {
+        schemaVersion: 1,
+        passed: true,
+        blockingCount: 0,
+        warningCount: 0,
+        violations: [],
+        checkedAt: '2027-01-01T12:01:00Z'
+      },
+      conflicts: [{ ...initialReport.conflicts[0]!, status: 'resolved_computed' }]
+    }
+
+    const request = vi.fn(async (path: string, method?: string) => {
+      if (method === 'GET' && path.startsWith('/v1/engineering/reports/host?projectId=')) {
+        return { reports: [initialReport] }
+      }
+      if (method === 'POST' && path.endsWith('/conflicts/cnf_2_1/resolve')) {
+        return { report: resolvedReport }
+      }
+      throw new Error(`unexpected ${method} ${path}`)
+    }) as <T>(path: string, method?: string, body?: unknown) => Promise<T>
+
+    const onStateChanged = vi.fn()
+
+    await act(async () => {
+      root.render(
+        createElement(EngineeringReportGuardrailPanel, {
+          projectId: 'proj_dom_01',
+          runtimeReady: true,
+          request,
+          onStateChanged
+        })
+      )
+    })
+
+    expect(container.querySelector('[data-testid="report-host-status-badge"]')?.textContent).toContain('数值冲突待裁决')
+    expect(container.querySelector('[data-testid="report-conflict-cnf_2_1"]')?.textContent).toContain('-12.4 mm')
+    expect(container.querySelector('[data-testid="report-host-violations-disclosure"]')?.tagName).toBe('DETAILS')
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="report-conflict-use-computed-cnf_2_1"]')?.click()
+    })
+
+    expect(onStateChanged).toHaveBeenCalledWith(expect.objectContaining({ status: 'guarded', revision: 3 }))
+    expect(container.querySelector('[data-testid="report-host-status-badge"]')?.textContent).toContain('4 层硬护栏已通过')
+    expect(container.querySelector('[data-testid="report-host-conflicts-list"]')).toBeNull()
+  })
+})

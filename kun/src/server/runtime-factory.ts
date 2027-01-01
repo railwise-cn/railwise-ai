@@ -140,6 +140,8 @@ import { buildEngineeringConversationTools } from '../adapters/tool/engineering-
 import { EngineeringAiRepository } from '../engineering/engineering-ai-repository.js'
 import { buildRailwiseToolProviders } from '../adapters/tool/railwise-tool-provider.js'
 import { buildKnowledgeToolProviders } from '../adapters/tool/knowledge-tool-provider.js'
+import { buildEngineeringReportHostToolProviders } from '../adapters/tool/engineering-report-host-tool-provider.js'
+import { EngineeringReportHost } from '../delivery/engineering-report-host.js'
 import { LocalKnowledgeStore } from '../knowledge/knowledge-store.js'
 import { buildLarkCliToolProvider } from '../adapters/tool/lark-cli-tool-provider.js'
 import { ManagedDingTalkRuntime } from '../services/managed-dingtalk-runtime.js'
@@ -757,6 +759,10 @@ export async function createKunServeRuntime(
     }
     return localKnowledgeStore
   }
+  const engineeringReportHost = new EngineeringReportHost({
+    storageDir: join(options.dataDir, 'engineering-reports'),
+    nowIso
+  })
   const baseToolProviders = [
     {
       id: 'builtin',
@@ -786,6 +792,7 @@ export async function createKunServeRuntime(
     cuaDriverRuntime.provider(),
     egoRuntime.provider(),
     ...buildKnowledgeToolProviders({ getLocalKnowledgeStore }),
+    ...buildEngineeringReportHostToolProviders(() => engineeringReportHost),
     ...buildRailwiseToolProviders(engineeringService, surveyService, () => engineeringAi)
   ]
   const childRegistry = new CapabilityRegistry(baseToolProviders)
@@ -1279,6 +1286,7 @@ export async function createKunServeRuntime(
     flowService,
     taskScheduleService,
     engineeringService,
+    engineeringReportHost,
     engineeringContext,
     surveyCollaborationService,
     ...(surveyContextMcpAccess ? { surveyContextMcp: {
