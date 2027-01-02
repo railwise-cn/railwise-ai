@@ -25,6 +25,8 @@ import { SurveyQualityAssessmentService } from '../engineering/survey-quality-as
 import { RUNTIME_VERSION } from '../runtime-version.js'
 import { SurveyEvidenceReader } from '../engineering/survey-evidence-reader.js'
 import { EngineeringPluginHost } from '../plugins/engineering-plugin-host.js'
+import { CadSafeMcpEngine } from '../cad/cad-safe-mcp-engine.js'
+import { buildCadToolProviders } from '../adapters/tool/cad-tool-provider.js'
 import { SurveyQualityScoringWorkspaceService } from '../engineering/survey-quality-scoring-workspace.js'
 import { existsSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
@@ -769,6 +771,9 @@ export async function createKunServeRuntime(
     dataDir: options.dataDir,
     nowIso
   })
+  const cadSafeMcpEngine = new CadSafeMcpEngine({
+    dataDir: options.dataDir
+  })
   const baseToolProviders = [
     {
       id: 'builtin',
@@ -803,6 +808,7 @@ export async function createKunServeRuntime(
       getDefaultModel: () => defaultModelClient.model
     }),
     ...buildGeotechMechanicsToolProviders(),
+    ...buildCadToolProviders(() => cadSafeMcpEngine),
     ...buildRailwiseToolProviders(engineeringService, surveyService, () => engineeringAi)
   ]
   const childRegistry = new CapabilityRegistry(baseToolProviders)
@@ -1298,6 +1304,7 @@ export async function createKunServeRuntime(
     engineeringService,
     engineeringReportHost,
     engineeringPluginHost,
+    cadSafeMcpEngine,
     isolatedReviewModelClient: modelClient,
     isolatedReviewDefaultModel: defaultModelClient.model,
     engineeringContext,

@@ -185,4 +185,20 @@ describe('v0.7.4 local knowledge IPC schemas', () => {
       runtimeRequestPayloadSchema.parse({ path: '/v1/engineering/plugins/ruiyan-geotech/invoke', method: 'DELETE' })
     ).toThrow()
   })
+
+  it('allowlists all Wave B2 railwise-cad safe CAD MCP runtime routes', () => {
+    const allowed: Array<{ path: string; method: 'GET' | 'POST'; body?: string }> = [
+      { path: '/v1/engineering/cad/standard-nodes', method: 'GET' },
+      { path: '/v1/engineering/cad/plan', method: 'POST', body: '{}' },
+      { path: '/v1/engineering/cad/apply', method: 'POST', body: '{}' },
+      { path: '/v1/engineering/cad/undo-groups', method: 'GET' },
+      { path: '/v1/engineering/cad/undo-groups/RW_UNDO_20270102_ABC123/rollback', method: 'POST', body: '{}' }
+    ]
+    for (const req of allowed) {
+      expect(runtimeRequestPayloadSchema.parse(req)).toMatchObject({ path: req.path, method: req.method })
+    }
+    expect(() =>
+      runtimeRequestPayloadSchema.parse({ path: '/v1/engineering/cad/apply', method: 'GET' })
+    ).toThrow()
+  })
 })
