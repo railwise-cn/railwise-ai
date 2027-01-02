@@ -139,7 +139,7 @@ export function verifyRwlicEnvelope(
     return {
       ok: false,
       code: 'invalid_format',
-      message: parsed.error.issues[0]?.message ?? 'Invalid .rwlic JSON envelope'
+      message: '无效的 .rwlic 离线授权格式：请确认包含完整的 payload、algorithm ("Ed25519") 与 signature 字段。'
     }
   }
 

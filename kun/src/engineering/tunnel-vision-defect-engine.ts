@@ -58,13 +58,14 @@ export type EvaluatedTunnelDefect = TunnelDefectObservation & {
 }
 
 export type TunnelVisionGroundedReportField = {
-  key: string
+  fieldKey: string
   label: string
-  value: number
   unit: string
-  sourceType: 'computation'
-  sourceId: string
-  formulaOrClause: string
+  computedValue: number
+  sourceKind: 'computation'
+  sourceRef: string
+  standardCode: string
+  aliases: string[]
 }
 
 export type TunnelDefectInspectionResult = {
@@ -379,40 +380,44 @@ export function inspectTunnelSurfaceDefects(rawInput: unknown): TunnelDefectInsp
 
   const reportFields: TunnelVisionGroundedReportField[] = [
     {
-      key: 'ruijian_defect_total',
+      fieldKey: 'ruijian_defect_total',
       label: '隧道表观检出病害总数',
-      value: evaluated.length,
       unit: '处',
-      sourceType: 'computation',
-      sourceId: 'ruijian-tunnel-vision-v1',
-      formulaOrClause: 'CJJ/T 202 盾构隧道表观病害巡检统计'
+      computedValue: evaluated.length,
+      sourceKind: 'computation',
+      sourceRef: 'ruijian-tunnel-vision-v1:total',
+      standardCode: 'CJJ/T 202',
+      aliases: ['病害总数', '检出病害']
     },
     {
-      key: 'ruijian_max_crack_width_mm',
+      fieldKey: 'ruijian_max_crack_width_mm',
       label: '管片最大裂缝宽度',
-      value: Math.round(maxCrackWidthMm * 100) / 100,
       unit: 'mm',
-      sourceType: 'computation',
-      sourceId: 'ruijian-tunnel-vision-v1',
-      formulaOrClause: 'CJJ/T 202 管片裂缝分级阈值 (0.2/0.3/0.5mm)'
+      computedValue: Math.round(maxCrackWidthMm * 100) / 100,
+      sourceKind: 'computation',
+      sourceRef: 'ruijian-tunnel-vision-v1:max-crack-width',
+      standardCode: 'CJJ/T 202',
+      aliases: ['最大裂缝宽度', '裂缝宽']
     },
     {
-      key: 'ruijian_max_dislocation_mm',
+      fieldKey: 'ruijian_max_dislocation_mm',
       label: '管片最大错台量',
-      value: Math.round(maxDislocationMm * 10) / 10,
       unit: 'mm',
-      sourceType: 'computation',
-      sourceId: 'ruijian-tunnel-vision-v1',
-      formulaOrClause: 'GB 50911 / CJJ/T 202 管片错台分级阈值'
+      computedValue: Math.round(maxDislocationMm * 10) / 10,
+      sourceKind: 'computation',
+      sourceRef: 'ruijian-tunnel-vision-v1:max-dislocation',
+      standardCode: 'GB 50911',
+      aliases: ['最大错台', '管片错台']
     },
     {
-      key: 'ruijian_leakage_area_m2',
+      fieldKey: 'ruijian_leakage_area_m2',
       label: '累计渗漏水面积',
-      value: totalLeakageAreaM2,
       unit: 'm²',
-      sourceType: 'computation',
-      sourceId: 'ruijian-tunnel-vision-v1',
-      formulaOrClause: 'CJJ/T 202 隧道渗漏水巡检面积汇总'
+      computedValue: totalLeakageAreaM2,
+      sourceKind: 'computation',
+      sourceRef: 'ruijian-tunnel-vision-v1:leakage-area',
+      standardCode: 'CJJ/T 202',
+      aliases: ['渗漏面积', '渗漏水面积']
     }
   ]
 

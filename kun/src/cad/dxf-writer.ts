@@ -186,10 +186,10 @@ export function buildCadPreviewSvg(input: {
   entities: readonly CadPrimitiveEntity[]
 }): string {
   const W = 760
-  const H = 440
+  const H = 460
   const padLeft = 40
   const padRight = 40
-  const padTop = 58
+  const padTop = 76
   const padBottom = 42
 
   const bbox = computeCadBoundingBox(input.entities)
@@ -251,16 +251,16 @@ export function buildCadPreviewSvg(input: {
     }
   }
 
-  // Layer legend pills (top-right, max 4 compact pills)
+  // Dedicated horizontal layer legend strip at y=50 (never collides with long Chinese titles on y=20)
   const legendItems = [...layerSummary.entries()]
     .filter(([name]) => !name.endsWith('-TXT'))
-    .slice(0, 4)
+    .slice(0, 6)
   const legendSvg = legendItems
     .map(([layerName, aci], idx) => {
-      const lx = W - padRight - (legendItems.length - idx) * 96
-      return `<g transform="translate(${lx}, 20)">
+      const lx = 16 + idx * 116
+      return `<g transform="translate(${lx}, 47)">
         <rect x="0" y="0" width="8" height="8" rx="2" fill="${aciColorToHex(aci)}" />
-        <text x="12" y="8" font-size="9.5" fill="#475569" font-family="ui-monospace, monospace">${escapeXml(layerName.slice(0, 10))}</text>
+        <text x="12" y="8" font-size="9.5" fill="#475569" font-family="ui-monospace, monospace">${escapeXml(layerName.slice(0, 12))}</text>
       </g>`
     })
     .join('')
@@ -268,10 +268,10 @@ export function buildCadPreviewSvg(input: {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escapeXml(input.title)}">
   <title>${escapeXml(input.title)}</title>
   <rect x="0" y="0" width="${W}" height="${H}" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" />
-  <rect x="0" y="0" width="${W}" height="44" rx="10" fill="#f8fafc" />
-  <line x1="0" y1="44" x2="${W}" y2="44" stroke="#e2e8f0" stroke-width="1" />
-  <text x="16" y="21" font-size="13" font-weight="700" fill="#0f172a" font-family="ui-sans-serif, system-ui, sans-serif">${escapeXml(input.title)}</text>
-  <text x="16" y="36" font-size="10" fill="#64748b" font-family="ui-monospace, monospace">UndoGroup: ${escapeXml(input.undoGroupId)} · Entities: ${input.entities.length} · Layers: ${layerSummary.size}</text>
+  <rect x="0" y="0" width="${W}" height="64" rx="10" fill="#f8fafc" />
+  <line x1="0" y1="64" x2="${W}" y2="64" stroke="#e2e8f0" stroke-width="1" />
+  <text x="16" y="21" font-size="13" font-weight="700" fill="#0f172a" font-family="ui-sans-serif, system-ui, sans-serif">${escapeXml(input.title.slice(0, 44))}</text>
+  <text x="16" y="37" font-size="10" fill="#64748b" font-family="ui-monospace, monospace">UndoGroup: ${escapeXml(input.undoGroupId)} · Entities: ${input.entities.length} · Layers: ${layerSummary.size}</text>
   ${legendSvg}
   <g aria-hidden="true">${gridLines.join('')}</g>
   <g>${shapes.join('')}</g>
