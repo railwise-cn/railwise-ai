@@ -167,4 +167,87 @@ describe('EngineeringReportGuardrailPanel', () => {
     expect(container.querySelector('[data-testid="report-host-status-badge"]')?.textContent).toContain('已独立复核')
     expect(container.querySelector('[data-testid="report-host-review-summary"]')?.textContent).toContain('上下文物理隔离已验证')
   })
+
+  it('renders cold-start create action when no guarded report exists and lets engineers submit narrative directly', async () => {
+    const createdReport: EngineeringReportStateV1 = {
+      schemaVersion: 1,
+      reportId: 'rep_cold_01',
+      projectId: 'proj_cold_01',
+      title: '基坑监测 · 工程监测确定性护栏报告',
+      revision: 1,
+      status: 'draft',
+      groundedFields: [],
+      allowedStandardCodes: [],
+      narrativeMarkdown: '',
+      conflicts: [],
+      lastGuardrailReport: null,
+      reviewSummary: null,
+      history: [],
+      disclaimerText: MANDATORY_AI_ENGINEERING_DISCLAIMER_ZH,
+      createdAt: '2026-12-27T00:00:00.000Z',
+      updatedAt: '2026-12-27T00:00:00.000Z'
+    }
+    const guardedReport: EngineeringReportStateV1 = {
+      ...createdReport,
+      revision: 2,
+      status: 'guarded',
+      narrativeMarkdown: '依据 JGJ 120-2012，监测数据稳定，建议继续观测。AI 工程辅助仅供参考，不替代法定签章。',
+      lastGuardrailReport: {
+        schemaVersion: 1,
+        passed: true,
+        blockingCount: 0,
+        warningCount: 0,
+        violations: [],
+        checkedAt: '2026-12-27T00:01:00.000Z'
+      }
+    }
+
+    const request = vi.fn(async (path: string, method?: string) => {
+      if (method === 'GET' && path.includes('/v1/engineering/reports/host')) {
+        return { reports: [] }
+      }
+      if (method === 'POST' && path === '/v1/engineering/reports/host') {
+        return { report: createdReport }
+      }
+      if (method === 'POST' && path.includes('/submit-narrative')) {
+        return { report: guardedReport }
+      }
+      throw new Error(`Unexpected request: ${method} ${path}`)
+    }) as <T>(path: string, method?: string, body?: unknown) => Promise<T>
+
+    await act(async () => {
+      root.render(
+        createElement(EngineeringReportGuardrailPanel, {
+          projectId: 'proj_cold_01',
+          projectName: '基坑监测',
+          runtimeReady: true,
+          request
+        })
+      )
+    })
+
+    expect(container.querySelector('[data-testid="report-host-empty-state"]')).not.toBeNull()
+    const createBtn = container.querySelector<HTMLButtonElement>('[data-testid="report-host-create-btn"]')
+    expect(createBtn).not.toBeNull()
+
+    await act(async () => {
+      createBtn?.click()
+    })
+
+    expect(container.querySelector('[data-testid="report-host-narrative-composer"]')).not.toBeNull()
+    const textarea = container.querySelector<HTMLTextAreaElement>('[data-testid="report-host-narrative-input"]')
+    expect(textarea).not.toBeNull()
+
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set
+      setter?.call(textarea, '依据 JGJ 120-2012，监测数据稳定，建议继续观测。AI 工程辅助仅供参考，不替代法定签章。')
+      textarea?.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="report-host-submit-narrative-btn"]')?.click()
+    })
+
+    expect(container.querySelector('[data-testid="report-host-status-badge"]')?.textContent).toContain('4 层硬护栏已通过')
+  })
 })

@@ -3465,6 +3465,7 @@ export function EngineeringWorkspaceView({
                   locale={locale}
                   runtimeReady={runtimeReady}
                   runtimeRequest={runtimeRequest}
+                  onOpenReportGuardrail={() => setTab('deliverables')}
                   onSendToWrite={handleSendMonitoringReportToWrite}
                 />
               ) : analysisSubTab === 'crossing' ? (
@@ -3508,6 +3509,18 @@ export function EngineeringWorkspaceView({
               </div>
             </section> : null}
 
+            {(displayTab === 'review' || displayTab === 'deliverables') ? (
+              <div className="mx-5 mt-5">
+                <EngineeringReportGuardrailPanel
+                  projectId={overview.project.id}
+                  projectName={overview.project.name}
+                  runtimeReady={runtimeReady}
+                  locale={locale}
+                  request={runtimeRequest}
+                />
+              </div>
+            ) : null}
+
             {(displayTab === 'review' || displayTab === 'deliverables') ? <details className="engineering-studio-card m-5 p-3.5" open={displayTab === 'review' || evidenceNavigation?.kind === 'artifact' ? true : undefined}><summary className="cursor-pointer py-1 text-[13px] font-semibold text-ds-muted transition hover:text-ds-ink">{t('engineeringArchiveDetails')}</summary><section>
               <PanelHeading
                 title={t('engineeringReviewTitle')}
@@ -3538,14 +3551,6 @@ export function EngineeringWorkspaceView({
                         const renderArchivedOutput = (output: Output) => <div key={output.path} tabIndex={-1} data-evidence-key={JSON.stringify(['artifact', manifest.id, output.path])} className="my-1 break-all border-l-2 border-ds-border pl-2 text-[11.5px] focus:outline focus:outline-2 focus:outline-accent"><p className="font-medium">{output.path.split('/').pop() ?? output.path}</p><p className="text-[11px] text-ds-muted">{formatBytes(output.sizeBytes, locale)}</p></div>
                         return <div key={manifest.id} className="px-3 py-3"><div className="flex items-start gap-2"><FileCheck2 className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-300" /><div className="min-w-0"><p className="text-[12px] font-medium text-ds-ink">{t('engineeringReviewDraftLabel')}</p>{deliverableOutputs.map(renderArchivedOutput)}{recordOutputs.length ? <details className="mt-2"><summary className="cursor-pointer text-[11px] text-ds-muted">{t('engineeringInternalRecords')}</summary>{recordOutputs.map(renderArchivedOutput)}</details> : null}<button type="button" aria-label={t('surveyAskEvidence', { label: t('engineeringReviewDraftLabel') })} onClick={() => askAboutDelivery(t('engineeringReviewDraftLabel'), { section: 'review', manifestId: manifest.id, runId: manifest.runId, reviewStatus: manifest.reviewStatus })} className="mt-1 text-[11px] text-accent">{t('surveyAskAgent')}</button><p className="mt-1 text-[11px] text-ds-muted">{t('engineeringReviewOutputs', { count: deliverableOutputs.length })} · {statusLabel(manifest.reviewStatus, t)} · {formatDate(manifest.finalizedAt, locale)}</p><EngineeringManifestVerification projectId={overview.project.id} manifestId={manifest.id} reviewStatus={manifest.reviewStatus} contextRevision={overview.project.revision} runtimeReady={runtimeReady} request={runtimeRequest} /><SurveyQualityWorkspace binding={{ projectId: overview.project.id, projectRevision: overview.project.revision, manifestId: manifest.id, outputs: manifest.outputs }} runtimeReady={runtimeReady} />{manifest.validation.warnings.length ? <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">{t('engineeringReviewNotes', { count: manifest.validation.warnings.length })}</p> : null}</div></div></div>
                       })}</div> : <p className="px-3 py-8 text-center text-[12px] text-ds-muted">{t('engineeringReviewNone')}</p>}
-                    </div>
-                    <div className="mt-4">
-                      <EngineeringReportGuardrailPanel
-                        projectId={overview.project.id}
-                        runtimeReady={runtimeReady}
-                        locale={locale}
-                        request={runtimeRequest}
-                      />
                     </div>
                     <div className="mt-4">
                       <SurveyQualitySamplingWorkspace binding={{ projectId: overview.project.id, projectRevision: overview.project.revision, workspaceRoot }} runtimeReady={runtimeReady} />

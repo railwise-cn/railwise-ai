@@ -68,6 +68,7 @@ export interface MonitoringAdvancedWorkbenchProps {
   locale?: string
   runtimeReady?: boolean
   runtimeRequest?: <T>(path: string, method?: 'GET' | 'POST' | 'PATCH' | 'DELETE', body?: unknown) => Promise<T>
+  onOpenReportGuardrail?: () => void
   onSendToWrite?: (payload: {
     fileName: string
     markdown: string
@@ -154,13 +155,20 @@ function parseSignalCsv(text: string): MonitoringSignalSample[] {
 }
 
 export function MonitoringAdvancedWorkbench({
+  projectId,
   projectName = '地铁保护区结构安全监测项目',
   workspaceRoot,
   locale = 'zh-CN',
+  runtimeReady = false,
+  runtimeRequest,
+  onOpenReportGuardrail,
   onSendToWrite
 }: MonitoringAdvancedWorkbenchProps): ReactElement {
   const isZh = locale.startsWith('zh')
   const [activeTab, setActiveTab] = useState<WorkbenchTab>('signal')
+  const [syncingReportHost, setSyncingReportHost] = useState(false)
+  const [geotechSyncNotice, setGeotechSyncNotice] = useState<{ count: number; reportId: string } | null>(null)
+  const [geotechSyncError, setGeotechSyncError] = useState<string | null>(null)
   const [dataSourceMode, setDataSourceMode] = useState<'demo' | 'imported'>('demo')
   const [importedFileName, setImportedFileName] = useState<string>('')
   const [importError, setImportError] = useState<string | null>(null)
@@ -444,6 +452,36 @@ export function MonitoringAdvancedWorkbench({
 
     return { shield, pitMMethod, pitStability, slope }
   }, [geotechSafetyGrade, pitArtesianHeadM, pitExcavationDepthM, shieldEvalDepthM, shieldGroundLossPct, slopeAngleDeg, slopeRu])
+
+  const handleSyncGeotechToReportHost = async (): Promise<void> => {
+    if (!projectId || !runtimeReady || !runtimeRequest || syncingReportHost) return
+    setSyncingReportHost(true)
+    setGeotechSyncError(null)
+    try {
+      const groundedFields = [
+        ...geotechBundle.shield.reportFields,
+        ...geotechBundle.pitMMethod.reportFields,
+        ...geotechBundle.pitStability.reportFields,
+        ...geotechBundle.slope.reportFields
+      ]
+      const res = await runtimeRequest<{ report?: { reportId: string } }>(
+        '/v1/engineering/reports/host',
+        'POST',
+        {
+          projectId,
+          title: isZh ? `${projectName} · 岩土力学反演护栏报告` : `${projectName} · Geotech Guarded Report`,
+          groundedFields
+        }
+      )
+      const reportId = res?.report?.reportId ?? ''
+      setGeotechSyncNotice({ count: groundedFields.length, reportId })
+      window.dispatchEvent(new CustomEvent('workwise:report-host-updated', { detail: { projectId, reportId } }))
+    } catch (error) {
+      setGeotechSyncError(error instanceof Error ? error.message : (isZh ? '同步至报告宿主失败' : 'Sync to report host failed'))
+    } finally {
+      setSyncingReportHost(false)
+    }
+  }
 
   // Tab 5: 9-Type Monitoring Special Reports
   const [reportType, setReportType] = useState<MonitoringSpecialReportType>('monthly')
@@ -1014,8 +1052,49 @@ export function MonitoringAdvancedWorkbench({
                   {isZh ? `${grade} 级` : `Grade ${grade}`}
                 </button>
               ))}
+              {projectId && runtimeReady && runtimeRequest ? (
+                <button
+                  type="button"
+                  data-testid="geotech-sync-report-host-btn"
+                  disabled={syncingReportHost}
+                  onClick={() => void handleSyncGeotechToReportHost()}
+                  className="ml-2 inline-flex h-7 items-center gap-1 rounded-md bg-emerald-600 px-2.5 text-[11.5px] font-medium text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  <Send className="h-3 w-3" aria-hidden="true" />
+                  <span>{syncingReportHost ? (isZh ? '同步中…' : 'Syncing…') : (isZh ? '同步溯源计算值至报告宿主' : 'Sync to Report Host')}</span>
+                </button>
+              ) : null}
             </div>
           </div>
+
+          {geotechSyncNotice ? (
+            <div
+              data-testid="geotech-sync-notice"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-[12px] text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200"
+            >
+              <span>
+                {isZh
+                  ? `已同步 ${geotechSyncNotice.count} 项岩土力学确定性溯源字段至当前任务报告宿主，可直接执行 4 层硬护栏核验。`
+                  : `Synced ${geotechSyncNotice.count} deterministic geotech fields to the project report host.`}
+              </span>
+              {onOpenReportGuardrail ? (
+                <button
+                  type="button"
+                  data-testid="geotech-goto-report-guardrail-btn"
+                  onClick={onOpenReportGuardrail}
+                  className="inline-flex h-7 items-center rounded-md bg-emerald-600 px-2.5 text-[11.5px] font-medium text-white hover:bg-emerald-700"
+                >
+                  {isZh ? '前往 04 报告与交付核验 →' : 'Open Stage 04 Verification →'}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {geotechSyncError ? (
+            <div role="alert" className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-[12px] text-red-800 dark:border-red-500/40 dark:bg-red-500/15 dark:text-red-200">
+              {geotechSyncError}
+            </div>
+          ) : null}
 
           <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,420px),1fr))] gap-4">
             {/* 1. Shield Tunneling Loganathan-Poulos & Peck */}

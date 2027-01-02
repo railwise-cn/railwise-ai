@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react'
-import { AlertTriangle, CheckCircle2, FileCheck2, RefreshCw, Scale, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, FileCheck2, FileEdit, Plus, RefreshCw, Scale, ShieldAlert, ShieldCheck } from 'lucide-react'
 import type {
   EngineeringReportStateV1,
   GuardrailViolationKindV1,
@@ -9,6 +9,7 @@ import type {
 
 export interface EngineeringReportGuardrailPanelProps {
   projectId: string
+  projectName?: string
   runtimeReady: boolean
   locale?: string
   request: <T>(path: string, method?: string, body?: unknown) => Promise<T>
@@ -60,6 +61,7 @@ const VIOLATION_LABEL: Record<GuardrailViolationKindV1, { zh: string; en: string
 
 export function EngineeringReportGuardrailPanel({
   projectId,
+  projectName,
   runtimeReady,
   locale = 'zh-CN',
   request,
@@ -69,6 +71,10 @@ export function EngineeringReportGuardrailPanel({
   const [reports, setReports] = useState<EngineeringReportStateV1[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const [submittingNarrative, setSubmittingNarrative] = useState(false)
+  const [composerOpen, setComposerOpen] = useState(false)
+  const [narrativeDraft, setNarrativeDraft] = useState('')
   const [reviewing, setReviewing] = useState(false)
   const [busyConflictId, setBusyConflictId] = useState<string | null>(null)
   const [draftNoteTarget, setDraftNoteTarget] = useState<string | null>(null)
@@ -98,7 +104,88 @@ export function EngineeringReportGuardrailPanel({
     void refresh()
   }, [refresh])
 
+  useEffect(() => {
+    const onUpdated = (event: Event): void => {
+      const detail = (event as CustomEvent<{ projectId?: string; reportId?: string }>).detail
+      if (detail?.projectId && detail.projectId !== projectId) return
+      if (detail?.reportId) setSelectedId(detail.reportId)
+      void refresh()
+    }
+    window.addEventListener('workwise:report-host-updated', onUpdated)
+    return () => window.removeEventListener('workwise:report-host-updated', onUpdated)
+  }, [projectId, refresh])
+
   const activeReport = reports.find((r) => r.reportId === selectedId) ?? reports[0] ?? null
+
+  const activeReportId = activeReport?.reportId ?? null
+  const activeReportRevision = activeReport?.revision ?? 0
+  const activeReportStatus = activeReport?.status ?? null
+  const activeReportNarrative = activeReport?.narrativeMarkdown ?? ''
+
+  useEffect(() => {
+    if (!activeReportId) return
+    setNarrativeDraft(activeReportNarrative)
+    if (activeReportStatus === 'draft' && !activeReportNarrative) {
+      setComposerOpen(true)
+    }
+  }, [activeReportId, activeReportRevision, activeReportStatus, activeReportNarrative])
+
+  const handleCreateReportHost = async (): Promise<void> => {
+    if (!runtimeReady || !projectId || creating) return
+    setCreating(true)
+    setErrorMsg(null)
+    try {
+      const title = zh
+        ? `${projectName ? `${projectName} · ` : ''}工程监测确定性护栏报告`
+        : `${projectName ? `${projectName} · ` : ''}Guarded Engineering Report`
+      const res = await request<{ report: EngineeringReportStateV1 }>('/v1/engineering/reports/host', 'POST', {
+        projectId,
+        title,
+        groundedFields: []
+      })
+      if (res?.report) {
+        setReports((prev) => [res.report, ...prev.filter((item) => item.reportId !== res.report.reportId)])
+        setSelectedId(res.report.reportId)
+        setNarrativeDraft('')
+        setComposerOpen(true)
+        onStateChanged?.(res.report)
+      }
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : (zh ? '创建报告护栏宿主失败' : 'Failed to create report host'))
+    } finally {
+      setCreating(false)
+    }
+  }
+
+  const handleSubmitNarrative = async (report: EngineeringReportStateV1): Promise<void> => {
+    const trimmed = narrativeDraft.trim()
+    if (!trimmed) {
+      setErrorMsg(zh ? '请先输入或粘贴报告正文后再执行 4 层硬护栏核验。' : 'Please enter report narrative before running guardrail check.')
+      return
+    }
+    setSubmittingNarrative(true)
+    setErrorMsg(null)
+    try {
+      const res = await request<{ report?: EngineeringReportStateV1; state?: EngineeringReportStateV1 }>(
+        `/v1/engineering/reports/host/${encodeURIComponent(report.reportId)}/submit-narrative`,
+        'POST',
+        {
+          expectedRevision: report.revision,
+          narrativeMarkdown: trimmed
+        }
+      )
+      const next = res?.report ?? res?.state
+      if (next) {
+        setReports((prev) => prev.map((item) => (item.reportId === next.reportId ? next : item)))
+        setComposerOpen(false)
+        onStateChanged?.(next)
+      }
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : (zh ? '正文提交与护栏校验失败' : 'Narrative submission failed'))
+    } finally {
+      setSubmittingNarrative(false)
+    }
+  }
 
   const handleResolveConflict = async (
     report: EngineeringReportStateV1,
@@ -154,7 +241,7 @@ export function EngineeringReportGuardrailPanel({
     }
   }
 
-  if (!runtimeReady || (!loading && reports.length === 0 && !errorMsg)) {
+  if (!runtimeReady) {
     return null
   }
 
@@ -166,7 +253,7 @@ export function EngineeringReportGuardrailPanel({
     <section
       data-testid="engineering-report-guardrail-panel"
       aria-label={zh ? '工程报告确定性护栏与冲突裁决' : 'Engineering Report Guardrails & Conflict Resolution'}
-      className="rounded-xl border border-ds-border bg-ds-card p-3.5 text-[12px] text-ds-ink"
+      className="rounded-xl border border-ds-border bg-ds-card p-4 text-[12px] text-ds-ink"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -187,7 +274,29 @@ export function EngineeringReportGuardrailPanel({
             </span>
           ) : null}
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {activeReport ? (
+            <button
+              type="button"
+              data-testid="report-host-toggle-composer-btn"
+              onClick={() => setComposerOpen((v) => !v)}
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-ds-border bg-ds-main px-2.5 text-[11px] font-medium text-ds-ink transition hover:bg-ds-hover"
+            >
+              <FileEdit className="h-3 w-3" aria-hidden="true" />
+              <span>{composerOpen ? (zh ? '收起正文核验' : 'Hide Editor') : (zh ? '提交/修订正文核验' : 'Edit & Verify Narrative')}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              data-testid="report-host-create-btn"
+              disabled={creating || loading}
+              onClick={() => void handleCreateReportHost()}
+              className="inline-flex h-7 items-center gap-1 rounded-md bg-accent px-2.5 text-[11px] font-medium text-white transition hover:brightness-105 disabled:opacity-50"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{creating ? (zh ? '创建中…' : 'Creating…') : (zh ? '新建确定性护栏报告' : 'Create Guarded Report')}</span>
+            </button>
+          )}
           {activeReport && (activeReport.status === 'guarded' || activeReport.status === 'review_pending') ? (
             <button
               type="button"
@@ -213,6 +322,17 @@ export function EngineeringReportGuardrailPanel({
         </div>
       </div>
 
+      {!activeReport && !loading ? (
+        <div
+          data-testid="report-host-empty-state"
+          className="mt-2.5 rounded-lg border border-dashed border-ds-border-muted bg-ds-subtle/60 px-3.5 py-3 text-[11.5px] leading-relaxed text-ds-muted"
+        >
+          {zh
+            ? '当前任务尚未建立确定性护栏报告。可点击右上角「新建确定性护栏报告」直接粘贴正文执行 4 层硬护栏与编审分离独立复核，或在「03 结果与曲线 → 高级时序 → 岩土力学反演」中一键同步确定性计算溯源字段。'
+            : 'No guarded report host initialized for this project yet. Click "Create Guarded Report" to verify a narrative directly, or sync deterministic geotech results from Stage 03.'}
+        </div>
+      ) : null}
+
       {errorMsg ? (
         <div role="alert" className="mt-2 rounded-lg border border-red-300/60 bg-red-500/10 px-2.5 py-1.5 text-[11.5px] text-red-700 dark:text-red-300">
           {errorMsg}
@@ -229,6 +349,61 @@ export function EngineeringReportGuardrailPanel({
                 : `${activeReport.groundedFields.length} grounded · ${openConflicts.length} open conflicts · ${activeReport.lastGuardrailReport?.blockingCount ?? 0} blocking`}
             </span>
           </div>
+
+          {activeReport.groundedFields.length > 0 ? (
+            <details data-testid="report-host-grounded-fields" className="rounded-lg border border-ds-border-muted bg-ds-subtle/50 px-3 py-2">
+              <summary className="cursor-pointer select-none text-[11.5px] font-medium text-ds-ink">
+                {zh
+                  ? `查看已锁定溯源计算字段（${activeReport.groundedFields.length} 项 · 自动比对防幻觉）`
+                  : `Inspect ${activeReport.groundedFields.length} grounded deterministic fields`}
+              </summary>
+              <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                {activeReport.groundedFields.map((field) => (
+                  <div key={field.fieldKey} className="rounded-md border border-ds-border-muted bg-ds-card px-2.5 py-1.5">
+                    <div className="truncate text-[10.5px] text-ds-muted">{field.label}</div>
+                    <div className="mt-0.5 font-mono text-[12px] font-semibold text-ds-ink">
+                      {field.computedValue}
+                      {field.unit ? ` ${field.unit}` : ''}
+                    </div>
+                    <div className="truncate font-mono text-[10px] text-ds-faint">{field.sourceRef}</div>
+                  </div>
+                ))}
+              </div>
+            </details>
+          ) : null}
+
+          {composerOpen ? (
+            <div data-testid="report-host-narrative-composer" className="space-y-2 rounded-lg border border-ds-border-muted bg-ds-main p-3">
+              <label className="block text-[11.5px] font-medium text-ds-ink" htmlFor={`report-host-textarea-${activeReport.reportId}`}>
+                {zh ? '报告正文草稿（提交后自动执行 4 层硬护栏与溯源数值比对）' : 'Report Narrative Draft (4-layer guardrail verification)'}
+              </label>
+              <textarea
+                id={`report-host-textarea-${activeReport.reportId}`}
+                data-testid="report-host-narrative-input"
+                rows={4}
+                value={narrativeDraft}
+                onChange={(e) => setNarrativeDraft(e.target.value)}
+                placeholder={
+                  zh
+                    ? '在此编写或粘贴监测报告结论段（例如：依据 JGJ 120-2012，坑底抗隆起安全系数 Ks=2.94，承压水抗突涌安全系数 Kw=1.45，结论满足要求。AI 工程辅助仅供参考，不替代法定签章。）'
+                    : 'Paste or draft report narrative for 4-layer deterministic guardrail verification...'
+                }
+                className="w-full rounded-lg border border-ds-border bg-ds-card p-2.5 text-[12px] leading-relaxed text-ds-ink outline-none focus:border-accent"
+              />
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  data-testid="report-host-submit-narrative-btn"
+                  disabled={submittingNarrative || !narrativeDraft.trim()}
+                  onClick={() => void handleSubmitNarrative(activeReport)}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md bg-accent px-3 text-[11.5px] font-medium text-white transition hover:brightness-105 disabled:opacity-50"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{submittingNarrative ? (zh ? '核验中…' : 'Verifying…') : (zh ? '提交正文并执行 4 层硬护栏校验' : 'Submit & Run Guardrails')}</span>
+                </button>
+              </div>
+            </div>
+          ) : null}
 
           {openConflicts.length > 0 ? (
             <div data-testid="report-host-conflicts-list" className="space-y-2">
