@@ -92,7 +92,7 @@ export function SettingsSidebar({
             <Settings className="h-3.5 w-3.5" strokeWidth={1.75} />
           </div>
           <div className="min-w-0 text-[12px] text-ds-muted">
-            <div className="truncate font-medium text-ds-ink">{brand.platform}</div>
+            <div className="truncate font-medium text-ds-ink">{brand.platform} · {brand.cnBrand}</div>
             <div className="truncate text-[11.5px] text-ds-faint">{t('settingsFooter')}</div>
           </div>
         </div>

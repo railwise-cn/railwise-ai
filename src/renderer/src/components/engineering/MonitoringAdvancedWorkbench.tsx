@@ -10,6 +10,7 @@ import {
   Layers,
   PenTool,
   Play,
+  ScanSearch,
   Send,
   Sparkles,
   TrendingUp,
@@ -19,6 +20,7 @@ import { saveGeneratedWorkspaceFileAs } from '../../lib/generated-file-actions'
 import { AssistantMarkdown } from '../chat/AssistantMarkdown'
 import { AccessibleSelect, type AccessibleSelectOption } from '../ui/AccessibleSelect'
 import { SafeCadWorkbenchPanel } from './SafeCadWorkbenchPanel'
+import { TunnelVisionDefectPanel } from './TunnelVisionDefectPanel'
 import {
   runMonitoringSignalPipeline,
   type MonitoringSignalPipelineResult,
@@ -86,6 +88,7 @@ type WorkbenchTab =
   | 'profile-clearance'
   | 'geotech-mechanics'
   | 'safe-cad'
+  | 'tunnel-vision'
   | 'special-reports'
 
 function buildDemoSignalSamples(): MonitoringSignalSample[] {
@@ -617,6 +620,7 @@ export function MonitoringAdvancedWorkbench({
     { id: 'profile-clearance', label: isZh ? 'Peck · 限界 · TQI · 测斜' : 'Peck / Clearance / TQI', icon: Layers },
     { id: 'geotech-mechanics', label: isZh ? '岩土力学反演' : 'Geotech Mechanics', icon: Activity },
     { id: 'safe-cad', label: isZh ? '安全 CAD 绘图' : 'Safe CAD MCP', icon: PenTool },
+    { id: 'tunnel-vision', label: isZh ? '睿鉴 · 视觉巡检' : 'RuiJian Vision', icon: ScanSearch },
     { id: 'special-reports', label: isZh ? '9 类监测专报直出' : '9-Type Special Reports', icon: FileText }
   ]
 
@@ -1291,6 +1295,18 @@ export function MonitoringAdvancedWorkbench({
           isZh={isZh}
           runtimeReady={runtimeReady}
           runtimeRequest={runtimeRequest}
+        />
+      ) : null}
+
+      {/* TAB 8: RuiJian Tunnel Surface Defect Visual Inspection (Wave B3) */}
+      {activeTab === 'tunnel-vision' ? (
+        <TunnelVisionDefectPanel
+          projectId={projectId}
+          projectName={projectName}
+          isZh={isZh}
+          runtimeReady={runtimeReady}
+          runtimeRequest={runtimeRequest}
+          onOpenReportGuardrail={onOpenReportGuardrail}
         />
       ) : null}
 

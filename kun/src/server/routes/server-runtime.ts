@@ -43,6 +43,7 @@ import type { EngineeringService } from '../../engineering/engineering-service.j
 import type { EngineeringReportHost } from '../../delivery/engineering-report-host.js'
 import type { EngineeringPluginHost } from '../../plugins/engineering-plugin-host.js'
 import type { CadSafeMcpEngine } from '../../cad/cad-safe-mcp-engine.js'
+import type { RwlicLicenseEngine } from '../../licensing/rwlic-license-engine.js'
 import type { ModelClient } from '../../ports/model-client.js'
 import type { EngineeringContextService } from '../../engineering/engineering-context-service.js'
 import type { EngineeringAiOrchestrator } from '../../engineering/engineering-ai-orchestrator.js'
@@ -124,6 +125,7 @@ export type ServerRuntime = {
   engineeringReportHost?: EngineeringReportHost
   engineeringPluginHost?: EngineeringPluginHost
   cadSafeMcpEngine?: CadSafeMcpEngine
+  licenseEngine?: RwlicLicenseEngine
   isolatedReviewModelClient?: ModelClient
   isolatedReviewDefaultModel?: string
   surveyCollaborationService?: SurveyCollaborationService

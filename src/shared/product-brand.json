@@ -1,9 +1,20 @@
 {
   "platform": "RailWise AI",
+  "cnBrand": "睿坤",
+  "cnFullTitle": "RailWise AI · 睿坤",
   "platformSubtitleZh": "基于本地优先架构的智能协同工作台",
   "survey": "RailWise Survey",
   "runtime": "RailWise AI Runtime",
   "surveySubtitle": { "zh": "工程测量内业", "en": "Engineering Survey Processing" },
+  "suite": {
+    "platform": { "cn": "睿坤", "en": "RailWise AI", "roleZh": "本地优先轨道工程智能体平台" },
+    "knowledge": { "cn": "睿典", "en": "RailWise KB", "roleZh": "工程规范与双源知识库" },
+    "geotech": { "cn": "睿岩", "en": "RailWise Geotech", "roleZh": "岩土与监测确定性力学内核" },
+    "vision": { "cn": "睿鉴", "en": "RailWise Vision", "roleZh": "隧道表观视觉巡检引擎" },
+    "datum": { "cn": "睿境", "en": "Datum V11", "roleZh": "三维点云与实景空间平台" },
+    "os": { "cn": "睿治", "en": "RailWise OS", "roleZh": "轨道保护区业务治理平台" },
+    "tsm": { "cn": "睿测", "en": "RailWise TSM", "roleZh": "自动化全站仪监测采集端" }
+  },
   "release": {
     "artifactPrefix": "RailWise-AI",
     "downloadNamespace": "railwise-ai",
