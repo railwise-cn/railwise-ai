@@ -177,6 +177,11 @@ export const RUNTIME_ENGINEERING_MONITORPACKS_TEMPLATE = '/v1/engineering/monito
 export const RUNTIME_ENGINEERING_MONITORPACKS_INSTALL_TEMPLATE = '/v1/engineering/monitorpacks/install'
 export const RUNTIME_ENGINEERING_MONITORPACK_TOGGLE_TEMPLATE = '/v1/engineering/monitorpacks/{packId}/toggle'
 export const RUNTIME_ENGINEERING_MONITORPACK_ITEM_TEMPLATE = '/v1/engineering/monitorpacks/{packId}'
+export const RUNTIME_ENGINEERING_CAD_STANDARD_NODES_TEMPLATE = '/v1/engineering/cad/standard-nodes'
+export const RUNTIME_ENGINEERING_CAD_PLAN_TEMPLATE = '/v1/engineering/cad/plan'
+export const RUNTIME_ENGINEERING_CAD_APPLY_TEMPLATE = '/v1/engineering/cad/apply'
+export const RUNTIME_ENGINEERING_CAD_UNDO_GROUPS_TEMPLATE = '/v1/engineering/cad/undo-groups'
+export const RUNTIME_ENGINEERING_CAD_UNDO_GROUP_ROLLBACK_TEMPLATE = '/v1/engineering/cad/undo-groups/{undoGroupId}/rollback'
 
 export const RUNTIME_MEMORY_PATH = '/v1/memory'
 export const RUNTIME_MEMORY_TEMPLATE = '/v1/memory'

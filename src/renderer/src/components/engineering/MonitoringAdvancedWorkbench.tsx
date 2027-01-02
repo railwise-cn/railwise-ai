@@ -8,6 +8,7 @@ import {
   Eye,
   FileText,
   Layers,
+  PenTool,
   Play,
   Send,
   Sparkles,
@@ -17,6 +18,7 @@ import {
 import { saveGeneratedWorkspaceFileAs } from '../../lib/generated-file-actions'
 import { AssistantMarkdown } from '../chat/AssistantMarkdown'
 import { AccessibleSelect, type AccessibleSelectOption } from '../ui/AccessibleSelect'
+import { SafeCadWorkbenchPanel } from './SafeCadWorkbenchPanel'
 import {
   runMonitoringSignalPipeline,
   type MonitoringSignalPipelineResult,
@@ -77,7 +79,14 @@ export interface MonitoringAdvancedWorkbenchProps {
   }) => Promise<void> | void
 }
 
-type WorkbenchTab = 'signal' | 'forecast' | 'datum' | 'profile-clearance' | 'geotech-mechanics' | 'special-reports'
+type WorkbenchTab =
+  | 'signal'
+  | 'forecast'
+  | 'datum'
+  | 'profile-clearance'
+  | 'geotech-mechanics'
+  | 'safe-cad'
+  | 'special-reports'
 
 function buildDemoSignalSamples(): MonitoringSignalSample[] {
   return Array.from({ length: 36 }, (_, i) => {
@@ -607,6 +616,7 @@ export function MonitoringAdvancedWorkbench({
     { id: 'datum', label: isZh ? '基准网稳定性' : 'Datum Stability', icon: Compass },
     { id: 'profile-clearance', label: isZh ? 'Peck · 限界 · TQI · 测斜' : 'Peck / Clearance / TQI', icon: Layers },
     { id: 'geotech-mechanics', label: isZh ? '岩土力学反演' : 'Geotech Mechanics', icon: Activity },
+    { id: 'safe-cad', label: isZh ? '安全 CAD 绘图' : 'Safe CAD MCP', icon: PenTool },
     { id: 'special-reports', label: isZh ? '9 类监测专报直出' : '9-Type Special Reports', icon: FileText }
   ]
 
@@ -1271,6 +1281,17 @@ export function MonitoringAdvancedWorkbench({
             {geotechBundle.shield.disclaimer}
           </p>
         </div>
+      ) : null}
+
+      {/* TAB 7: Dual-Backend Safe CAD MCP Workbench (Wave B2) */}
+      {activeTab === 'safe-cad' ? (
+        <SafeCadWorkbenchPanel
+          projectName={projectName}
+          workspaceRoot={workspaceRoot}
+          isZh={isZh}
+          runtimeReady={runtimeReady}
+          runtimeRequest={runtimeRequest}
+        />
       ) : null}
 
       {/* TAB 5: 9-Type Special Report Generator + Write Handoff */}

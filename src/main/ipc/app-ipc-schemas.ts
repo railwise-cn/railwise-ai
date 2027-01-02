@@ -186,6 +186,11 @@ import {
   ,RUNTIME_ENGINEERING_MONITORPACKS_INSTALL_TEMPLATE
   ,RUNTIME_ENGINEERING_MONITORPACK_TOGGLE_TEMPLATE
   ,RUNTIME_ENGINEERING_MONITORPACK_ITEM_TEMPLATE
+  ,RUNTIME_ENGINEERING_CAD_STANDARD_NODES_TEMPLATE
+  ,RUNTIME_ENGINEERING_CAD_PLAN_TEMPLATE
+  ,RUNTIME_ENGINEERING_CAD_APPLY_TEMPLATE
+  ,RUNTIME_ENGINEERING_CAD_UNDO_GROUPS_TEMPLATE
+  ,RUNTIME_ENGINEERING_CAD_UNDO_GROUP_ROLLBACK_TEMPLATE
 } from '../../shared/runtime-endpoints'
 import {
   CLAW_MODEL_IDS,
@@ -278,7 +283,7 @@ function compileEndpoint(
   // substituting the approved identifier placeholders with `[^/]+`. The
   // template fragments are URL-encoded by the path helpers, so they
   // contain only characters that are safe to escape directly.
-  const pattern = template.replace(/[.+*?^$()|[\]\\]/g, '\\$&').replace(/\{(?:id|turn|projectId|manifestId|adjustmentId|networkId|trialId|planId|recordId|populationId|runId|conflictId|pluginId|packId)\}/g, '[^/]+')
+  const pattern = template.replace(/[.+*?^$()|[\]\\]/g, '\\$&').replace(/\{(?:id|turn|projectId|manifestId|adjustmentId|networkId|trialId|planId|recordId|populationId|runId|conflictId|pluginId|packId|undoGroupId)\}/g, '[^/]+')
   const regex = new RegExp(`^${pattern}$`)
   return {
     match: (path: string) => regex.test(path),
@@ -529,6 +534,11 @@ const ENDPOINTS: readonly EndpointTemplate[] = [
   compileEndpoint(RUNTIME_ENGINEERING_MONITORPACKS_INSTALL_TEMPLATE, ['POST'], []),
   compileEndpoint(RUNTIME_ENGINEERING_MONITORPACK_TOGGLE_TEMPLATE, ['POST'], []),
   compileEndpoint(RUNTIME_ENGINEERING_MONITORPACK_ITEM_TEMPLATE, ['DELETE'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_CAD_STANDARD_NODES_TEMPLATE, ['GET'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_CAD_PLAN_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_CAD_APPLY_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_CAD_UNDO_GROUPS_TEMPLATE, ['GET'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_CAD_UNDO_GROUP_ROLLBACK_TEMPLATE, ['POST'], []),
   compileEndpoint(RUNTIME_MEMORY_TEMPLATE, ['GET', 'POST']),
   compileEndpoint(RUNTIME_MEMORY_DIAGNOSTICS_TEMPLATE, ['GET']),
   compileEndpoint(RUNTIME_MEMORY_RECORD_TEMPLATE, ['PATCH', 'DELETE']),
