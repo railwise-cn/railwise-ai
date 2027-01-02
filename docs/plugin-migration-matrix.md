@@ -104,3 +104,9 @@ BrowserSkill macOS 历史所有权 `darwin:` 指纹保留。新的 `darwin-utc:`
 | --- | --- | --- | --- |
 | `railwise-kb` 连接器（原高级区占位项） | 升格至「连接器」核心区，支持匿名只读 Streamable HTTP MCP 预设（`https://kb.railwise.cn/api/mcp`，固定 6 项只读工具，无需 API Key） | 保留已有同名自定义 MCP 配置与所有本地用户资料，不静默删除或覆盖 | 在「连接器」页打开 `RailWise 知识库` 点击「检查连接」，通过后按需启用只读工具 |
 | `write.knowledgeBase.apiBaseUrl` 默认值 `https://api.railwise.cn` | 旧默认接口已不可达，自动平滑迁移至现行公开语义检索接口 `https://kb.railwise.cn`（`GET /api/v1/search`） | 仅迁移历史默认值；用户自定义私有知识库 URL 原样保留不改写 | 无需手工操作；离线 ETag 缓存继续兼容 |
+
+## Wave B（1.0-beta）双向工程插件协议宿主、`.rwplug` 与 `.monitorpack` 扩展包兼容说明
+
+| 原条目或格式 | 新状态与原因 | 资料保留 | 用户操作 |
+| --- | --- | --- | --- |
+| 既有 `.wwx` / `.codex-plugin` / `.mcpb` 插件包与 `geolibre-monitorpack` | 全部完整保留并向后兼容；同时新增 `.rwplug`（`railwise.plugin.json` + Ed25519 签名）与 `.monitorpack`（`monitorpack.json` 领域监测扩展包）格式解析与 4 端点双向工程插件宿主（`/health`、`/manifest`、`/invoke`、`/ui-events`） | 绝不删除或覆盖既有 `~/.workwise`、`~/.agents/skills`、`mcp-v2.json`、历史凭据引用与既有 `geolibre-monitorpack` 资料；本地 HTTP 插件严格限定回环地址（`127.0.0.1` / `localhost` / `::1`） | 既有插件与技能无需迁移；可按需导入 Ed25519 签名的 `.rwplug` 或 `.monitorpack` 领域包 |

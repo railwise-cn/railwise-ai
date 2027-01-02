@@ -163,4 +163,26 @@ describe('v0.7.4 local knowledge IPC schemas', () => {
       runtimeRequestPayloadSchema.parse({ path: '/v1/engineering/reports/host/rep_1/isolated-review', method: 'DELETE' })
     ).toThrow()
   })
+
+  it('allowlists all Wave B1 engineering plugin 4-endpoint protocol and .monitorpack runtime routes', () => {
+    const allowed: Array<{ path: string; method: 'GET' | 'POST' | 'DELETE'; body?: string }> = [
+      { path: '/v1/engineering/plugins', method: 'GET' },
+      { path: '/v1/engineering/plugins/register', method: 'POST', body: '{}' },
+      { path: '/v1/engineering/plugins/ruiyan-geotech/health', method: 'GET' },
+      { path: '/v1/engineering/plugins/ruiyan-geotech/manifest', method: 'GET' },
+      { path: '/v1/engineering/plugins/ruiyan-geotech/invoke', method: 'POST', body: '{}' },
+      { path: '/v1/engineering/plugins/ruiyan-geotech/ui-events', method: 'GET' },
+      { path: '/v1/engineering/plugins/ruiyan-geotech/ui-events', method: 'POST', body: '{}' },
+      { path: '/v1/engineering/monitorpacks?domain=metro-protection', method: 'GET' },
+      { path: '/v1/engineering/monitorpacks/install', method: 'POST', body: '{}' },
+      { path: '/v1/engineering/monitorpacks/ningbo-pit/toggle', method: 'POST', body: '{}' },
+      { path: '/v1/engineering/monitorpacks/ningbo-pit', method: 'DELETE' }
+    ]
+    for (const req of allowed) {
+      expect(runtimeRequestPayloadSchema.parse(req)).toMatchObject({ path: req.path, method: req.method })
+    }
+    expect(() =>
+      runtimeRequestPayloadSchema.parse({ path: '/v1/engineering/plugins/ruiyan-geotech/invoke', method: 'DELETE' })
+    ).toThrow()
+  })
 })

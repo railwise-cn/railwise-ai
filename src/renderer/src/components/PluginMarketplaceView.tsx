@@ -1079,7 +1079,15 @@ export function PluginMarketplaceView({
       const picked = await window.workwise.pickPluginPackage(mode)
       if (picked.canceled || !picked.path) return
       const lower = picked.path.toLowerCase()
-      const format = mode === 'directory' ? 'codex' : lower.endsWith('.mcpb') ? 'mcpb' : 'wwx'
+      const format = mode === 'directory'
+        ? 'codex'
+        : lower.endsWith('.rwplug')
+          ? 'rwplug'
+          : lower.endsWith('.monitorpack')
+            ? 'monitorpack'
+            : lower.endsWith('.mcpb')
+              ? 'mcpb'
+              : 'wwx'
       openPrepared(await window.workwise.preparePluginImport({ sourcePath: picked.path, format }))
     } catch (error) {
       setNotice({ tone: 'error', message: friendlyMarketplaceError(error instanceof Error ? error.message : String(error), t) })

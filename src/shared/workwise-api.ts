@@ -568,7 +568,7 @@ export type WorkWiseApi = {
   listPluginUpdateDiagnostics: () => Promise<PluginUpdateDiagnosticV1[]>
   preparePluginImport: (request: {
     sourcePath: string
-    format?: 'wwx' | 'codex' | 'mcpb'
+    format?: 'wwx' | 'codex' | 'mcpb' | 'rwplug' | 'monitorpack'
     catalogSourceId?: string
   }) => Promise<PreparedPluginImportV1>
   prepareCatalogPlugin: (request: {

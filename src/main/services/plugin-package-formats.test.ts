@@ -429,4 +429,68 @@ describe('plugin package formats', () => {
     })).rejects.toThrow(/conflicting root manifests/i)
     await expect(access(target)).rejects.toMatchObject({ code: 'ENOENT' })
   })
+
+  it('parses Ed25519-signed .rwplug and .monitorpack domain archives cleanly', async () => {
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519')
+    const publicKeyPem = publicKey.export({ type: 'spki', format: 'pem' }).toString()
+    const rwplugFiles: Record<string, string> = {
+      'railwise.plugin.json': json({
+        ...wwxManifest(),
+        id: 'ruiyan-geotech',
+        name: '睿岩 · 岩土反演插件',
+        version: '1.0.0'
+      }),
+      'skills/example/SKILL.md': '# Example Skill\n',
+      LICENSE: 'MIT License\n'
+    }
+    const digests: Record<string, string> = {}
+    for (const [rel, body] of Object.entries(rwplugFiles)) {
+      digests[rel] = createHash('sha256').update(body).digest('hex')
+    }
+    const unsignedSig = {
+      schemaVersion: 1,
+      algorithm: 'ed25519',
+      keyId: 'railwise-official-2026',
+      signer: 'RailWise Pro',
+      files: digests
+    }
+    const rwplugSig = json({
+      ...unsignedSig,
+      signature: sign(null, Buffer.from(canonicalJson(unsignedSig)), privateKey).toString('base64')
+    })
+    const { target } = await tempTarget('rwplug-signed')
+    const preparedRwplug = await preparePluginArchive({
+      archive: await archive({ ...rwplugFiles, 'railwise.signature.json': rwplugSig }),
+      targetDirectory: target,
+      catalogSourceId: 'test-imports',
+      sourceLocation: '/fixtures/ruiyan-geotech.rwplug',
+      trustedSigningKeys: [{ keyId: 'railwise-official-2026', publicKey: publicKeyPem, signer: 'RailWise Official' }]
+    })
+    expect(preparedRwplug.format).toBe('rwplug')
+    expect(preparedRwplug.package.id).toBe('ruiyan-geotech')
+    expect(preparedRwplug.package.signature).toMatchObject({
+      status: 'verified',
+      algorithm: 'ed25519',
+      keyId: 'railwise-official-2026',
+      signer: 'RailWise Official'
+    })
+
+    const preparedPack = await prepare({
+      'monitorpack.json': json({
+        schemaVersion: 1,
+        packId: 'ningbo-metro-pack',
+        name: '宁波地铁保护区监测包',
+        version: '1.0.0',
+        domain: 'metro-protection',
+        organization: '宁波轨交',
+        license: 'MIT'
+      }),
+      'skills/metro-check/SKILL.md': '# Metro Check\n',
+      LICENSE: 'MIT License\n'
+    }, 'monitorpack-bundle')
+    expect(preparedPack.format).toBe('monitorpack')
+    expect(preparedPack.package.id).toBe('ningbo-metro-pack')
+    expect(preparedPack.package.categories).toContain('monitorpack')
+    expect(preparedPack.package.availability.status).toBe('available')
+  })
 })
