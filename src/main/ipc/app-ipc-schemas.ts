@@ -176,6 +176,16 @@ import {
   ,RUNTIME_ENGINEERING_REPORTS_HOST_ISOLATED_REVIEW_TEMPLATE
   ,RUNTIME_ENGINEERING_REPORTS_HOST_FINALIZE_TEMPLATE
   ,RUNTIME_ENGINEERING_PLANS_CONFIRMATION_GATE_TEMPLATE
+  ,RUNTIME_ENGINEERING_PLUGINS_TEMPLATE
+  ,RUNTIME_ENGINEERING_PLUGINS_REGISTER_TEMPLATE
+  ,RUNTIME_ENGINEERING_PLUGIN_HEALTH_TEMPLATE
+  ,RUNTIME_ENGINEERING_PLUGIN_MANIFEST_TEMPLATE
+  ,RUNTIME_ENGINEERING_PLUGIN_INVOKE_TEMPLATE
+  ,RUNTIME_ENGINEERING_PLUGIN_UI_EVENTS_TEMPLATE
+  ,RUNTIME_ENGINEERING_MONITORPACKS_TEMPLATE
+  ,RUNTIME_ENGINEERING_MONITORPACKS_INSTALL_TEMPLATE
+  ,RUNTIME_ENGINEERING_MONITORPACK_TOGGLE_TEMPLATE
+  ,RUNTIME_ENGINEERING_MONITORPACK_ITEM_TEMPLATE
 } from '../../shared/runtime-endpoints'
 import {
   CLAW_MODEL_IDS,
@@ -268,7 +278,7 @@ function compileEndpoint(
   // substituting the approved identifier placeholders with `[^/]+`. The
   // template fragments are URL-encoded by the path helpers, so they
   // contain only characters that are safe to escape directly.
-  const pattern = template.replace(/[.+*?^$()|[\]\\]/g, '\\$&').replace(/\{(?:id|turn|projectId|manifestId|adjustmentId|networkId|trialId|planId|recordId|populationId|runId|conflictId)\}/g, '[^/]+')
+  const pattern = template.replace(/[.+*?^$()|[\]\\]/g, '\\$&').replace(/\{(?:id|turn|projectId|manifestId|adjustmentId|networkId|trialId|planId|recordId|populationId|runId|conflictId|pluginId|packId)\}/g, '[^/]+')
   const regex = new RegExp(`^${pattern}$`)
   return {
     match: (path: string) => regex.test(path),
@@ -509,6 +519,16 @@ const ENDPOINTS: readonly EndpointTemplate[] = [
   compileEndpoint(RUNTIME_ENGINEERING_REPORTS_HOST_ISOLATED_REVIEW_TEMPLATE, ['POST'], []),
   compileEndpoint(RUNTIME_ENGINEERING_REPORTS_HOST_FINALIZE_TEMPLATE, ['POST'], []),
   compileEndpoint(RUNTIME_ENGINEERING_PLANS_CONFIRMATION_GATE_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_PLUGINS_TEMPLATE, ['GET'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_PLUGINS_REGISTER_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_PLUGIN_HEALTH_TEMPLATE, ['GET'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_PLUGIN_MANIFEST_TEMPLATE, ['GET'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_PLUGIN_INVOKE_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_PLUGIN_UI_EVENTS_TEMPLATE, ['GET', 'POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_MONITORPACKS_TEMPLATE, ['GET'], ['domain']),
+  compileEndpoint(RUNTIME_ENGINEERING_MONITORPACKS_INSTALL_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_MONITORPACK_TOGGLE_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_MONITORPACK_ITEM_TEMPLATE, ['DELETE'], []),
   compileEndpoint(RUNTIME_MEMORY_TEMPLATE, ['GET', 'POST']),
   compileEndpoint(RUNTIME_MEMORY_DIAGNOSTICS_TEMPLATE, ['GET']),
   compileEndpoint(RUNTIME_MEMORY_RECORD_TEMPLATE, ['PATCH', 'DELETE']),
@@ -2293,7 +2313,7 @@ export const catalogSourceCredentialPayloadSchema = catalogSourceIdPayloadSchema
 
 export const pluginPrepareImportPayloadSchema = z.object({
   sourcePath: trimmedString(MAX_PATH_LENGTH),
-  format: z.enum(['wwx', 'codex', 'mcpb']).optional(),
+  format: z.enum(['wwx', 'codex', 'mcpb', 'rwplug', 'monitorpack']).optional(),
   catalogSourceId: optionalTrimmedString(128)
 }).strict()
 

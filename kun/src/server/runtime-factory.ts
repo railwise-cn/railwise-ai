@@ -24,6 +24,7 @@ import { TaskContextRepository } from '../services/task-context-repository.js'
 import { SurveyQualityAssessmentService } from '../engineering/survey-quality-assessment.js'
 import { RUNTIME_VERSION } from '../runtime-version.js'
 import { SurveyEvidenceReader } from '../engineering/survey-evidence-reader.js'
+import { EngineeringPluginHost } from '../plugins/engineering-plugin-host.js'
 import { SurveyQualityScoringWorkspaceService } from '../engineering/survey-quality-scoring-workspace.js'
 import { existsSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
@@ -764,6 +765,10 @@ export async function createKunServeRuntime(
     storageDir: join(options.dataDir, 'engineering-reports'),
     nowIso
   })
+  const engineeringPluginHost = new EngineeringPluginHost({
+    dataDir: options.dataDir,
+    nowIso
+  })
   const baseToolProviders = [
     {
       id: 'builtin',
@@ -1292,6 +1297,7 @@ export async function createKunServeRuntime(
     taskScheduleService,
     engineeringService,
     engineeringReportHost,
+    engineeringPluginHost,
     isolatedReviewModelClient: modelClient,
     isolatedReviewDefaultModel: defaultModelClient.model,
     engineeringContext,

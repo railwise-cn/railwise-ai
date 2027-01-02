@@ -41,7 +41,7 @@ const CONFIGURATION_KEY = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/
 const SHA256 = /^[0-9a-f]{64}$/i
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
 
-export type PluginPackageFormatV1 = 'wwx' | 'codex' | 'mcpb'
+export type PluginPackageFormatV1 = 'wwx' | 'codex' | 'mcpb' | 'rwplug' | 'monitorpack'
 
 export type TrustedPluginSigningKeyV1 = {
   keyId: string
@@ -434,8 +434,8 @@ function parseWwxAuth(value: unknown): PackageAuthV1 {
   throw new Error('WWX auth type is invalid.')
 }
 
-async function parseWwx(context: ParseContext): Promise<ParsedPackage> {
-  const manifest = await readPackageJson(context, 'workwise.plugin.json')
+async function parseWwx(context: ParseContext, manifestPath = 'workwise.plugin.json'): Promise<ParsedPackage> {
+  const manifest = await readPackageJson(context, manifestPath)
   if (manifest.schemaVersion !== 1) throw new Error('WWX schemaVersion must be 1.')
   const id = packageId(manifest.id, 'WWX package ID')
   const version = exactVersion(manifest.version, 'WWX package version')
@@ -1048,11 +1048,80 @@ async function parseMcpb(context: ParseContext): Promise<ParsedPackage> {
   }
 }
 
+async function parseMonitorpack(context: ParseContext): Promise<ParsedPackage> {
+  const manifest = await readPackageJson(context, 'monitorpack.json')
+  if (manifest.schemaVersion !== 1) throw new Error('MonitorPack schemaVersion must be 1.')
+  const id = packageId(manifest.packId ?? manifest.id, 'MonitorPack packId')
+  const version = exactVersion(manifest.version, 'MonitorPack version')
+  const name = string(manifest.name, 'MonitorPack name')
+  const summary = optionalString(manifest.descriptionZh ?? manifest.description ?? manifest.summary, 'MonitorPack summary') ?? name
+  const domain = optionalString(manifest.domain, 'MonitorPack domain') ?? 'metro-protection'
+  const components: MarketplaceComponentV1[] = []
+  const skillDirs = context.directories.has('skills') ? skillNames(context, 'skills') : []
+  if (skillDirs.length > 0) {
+    components.push({
+      id: `${id}-skills`,
+      name: `${name} Skills`,
+      type: 'skill',
+      sourceId: context.source.id,
+      runtime: { kind: 'bundled', entrypoint: 'skills' },
+      skillNames: skillDirs
+    })
+  } else {
+    components.push({
+      id: `${id}-bundle`,
+      name,
+      type: 'skill',
+      sourceId: context.source.id,
+      runtime: { kind: 'bundled', entrypoint: 'monitorpack.json' },
+      skillNames: []
+    })
+  }
+  const license = manifest.license === undefined ? 'MIT' : manifest.license === null ? null : string(manifest.license, 'MonitorPack license')
+  const evidence = licenseEvidence(context.paths, context.source.id)
+  for (const item of evidence) item.license = license ?? 'unknown'
+  const reasons: string[] = []
+  const install = installability(license, evidence.length, reasons)
+  const orgName = optionalString(manifest.organization, 'MonitorPack organization')
+  const packPublisher = manifest.publisher !== undefined
+    ? publisher(manifest.publisher, orgName ?? 'RailWise Engineering')
+    : { id: `${id}-publisher`, name: orgName ?? 'RailWise Engineering', verified: false }
+  return {
+    package: {
+      schemaVersion: 1,
+      id,
+      name,
+      summary,
+      tier: 'advanced',
+      categories: ['engineering', 'monitorpack', domain],
+      version,
+      publisher: packPublisher,
+      license,
+      source: context.source,
+      sources: [context.source],
+      components,
+      permissions: [],
+      auth: { type: 'none' },
+      licenseEvidence: evidence,
+      dependencies: [],
+      hooks: [],
+      configuration: [],
+      updatePolicy: { strategy: 'manual', channel: 'stable', allowMajor: false },
+      compatibility: compatibility(manifest.compatibility),
+      ...install
+    },
+    warnings: [],
+    reasons
+  }
+}
+
 async function packageSignature(
   context: ParseContext,
   trustedKeys: TrustedPluginSigningKeyV1[]
 ): Promise<PackageSignatureV1> {
-  const path = 'workwise.signature.json'
+  const path = context.paths.has('railwise.signature.json')
+    ? 'railwise.signature.json'
+    : 'workwise.signature.json'
   if (!context.paths.has(path)) return { status: 'unsigned' }
   const value = await readPackageJson(context, path)
   if (value.schemaVersion !== 1 || value.algorithm !== 'ed25519') {
@@ -1109,6 +1178,8 @@ async function packageSignature(
 function detectFormat(paths: Set<string>, requested?: PluginPackageFormatV1): PluginPackageFormatV1 {
   const matches: PluginPackageFormatV1[] = []
   if (paths.has('workwise.plugin.json')) matches.push('wwx')
+  if (paths.has('railwise.plugin.json')) matches.push('rwplug')
+  if (paths.has('monitorpack.json')) matches.push('monitorpack')
   if (paths.has('.codex-plugin/plugin.json')) matches.push('codex')
   if (paths.has('manifest.json')) matches.push('mcpb')
   if (requested) {
@@ -1140,10 +1211,14 @@ export async function parsePreparedPluginDirectory(
   }
   const format = detectFormat(context.paths, options.format)
   const parsed = format === 'wwx'
-    ? await parseWwx(context)
-    : format === 'codex'
-      ? await parseCodex(context)
-      : await parseMcpb(context)
+    ? await parseWwx(context, 'workwise.plugin.json')
+    : format === 'rwplug'
+      ? await parseWwx(context, 'railwise.plugin.json')
+      : format === 'monitorpack'
+        ? await parseMonitorpack(context)
+        : format === 'codex'
+          ? await parseCodex(context)
+          : await parseMcpb(context)
   parsed.package.signature = await packageSignature(context, options.trustedSigningKeys ?? [])
   const after = await inspectPackageDirectory(options.directory)
   if (canonicalJson(before) !== canonicalJson(after)) {

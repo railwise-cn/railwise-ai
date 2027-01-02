@@ -1318,7 +1318,7 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
     const options: Electron.OpenDialogOptions = request.mode === 'file'
       ? {
           title: locale === 'zh' ? `导入 ${brand.platform} 插件包` : `Import ${brand.platform} plugin package`,
-          filters: [{ name: locale === 'zh' ? '插件包' : 'Plugin packages', extensions: ['wwx', 'mcpb', 'zip'] }],
+          filters: [{ name: locale === 'zh' ? '插件包' : 'Plugin packages', extensions: ['rwplug', 'monitorpack', 'wwx', 'mcpb', 'zip'] }],
           properties: ['openFile', 'dontAddToRecent']
         }
       : {
