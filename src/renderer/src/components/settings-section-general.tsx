@@ -20,6 +20,7 @@ import type { SkillRootId } from '../lib/skill-root-preference'
 import { FolderOpen, Loader2, PencilLine, RefreshCw, Settings } from 'lucide-react'
 import { GuiUpdateControl } from './settings-gui-update'
 import { DocumentEngineSettingsCard } from './document-engine-settings-card'
+import { OpenCoreLicenseSettingsCard } from './open-core-license-settings-card'
 import { WorkspaceMigrationCard } from './workspace-migration-card'
 import { WorkspaceTrustControl } from './workspace-trust-control'
 import {
@@ -364,6 +365,8 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
                 update={update}
                 t={t}
               />
+
+              <OpenCoreLicenseSettingsCard />
 
               <SettingsCard title={t('guiUpdate')} className="mt-6">
                 <SettingRow

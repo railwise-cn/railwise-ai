@@ -26,6 +26,7 @@ import { RUNTIME_VERSION } from '../runtime-version.js'
 import { SurveyEvidenceReader } from '../engineering/survey-evidence-reader.js'
 import { EngineeringPluginHost } from '../plugins/engineering-plugin-host.js'
 import { CadSafeMcpEngine } from '../cad/cad-safe-mcp-engine.js'
+import { RwlicLicenseEngine } from '../licensing/rwlic-license-engine.js'
 import { buildCadToolProviders } from '../adapters/tool/cad-tool-provider.js'
 import { SurveyQualityScoringWorkspaceService } from '../engineering/survey-quality-scoring-workspace.js'
 import { existsSync } from 'node:fs'
@@ -774,6 +775,9 @@ export async function createKunServeRuntime(
   const cadSafeMcpEngine = new CadSafeMcpEngine({
     dataDir: options.dataDir
   })
+  const licenseEngine = new RwlicLicenseEngine({
+    dataDir: options.dataDir
+  })
   const baseToolProviders = [
     {
       id: 'builtin',
@@ -1305,6 +1309,7 @@ export async function createKunServeRuntime(
     engineeringReportHost,
     engineeringPluginHost,
     cadSafeMcpEngine,
+    licenseEngine,
     isolatedReviewModelClient: modelClient,
     isolatedReviewDefaultModel: defaultModelClient.model,
     engineeringContext,

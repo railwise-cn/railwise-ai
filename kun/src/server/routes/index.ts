@@ -28,6 +28,7 @@ import { registerKnowledgeRoutes } from './knowledge.js'
 import { registerEngineeringReportHostRoutes } from './engineering-report-host.js'
 import { registerEngineeringPluginRoutes } from './engineering-plugins.js'
 import { registerEngineeringCadRoutes } from './engineering-cad.js'
+import { registerLicensingAndVisionRoutes } from './licensing.js'
 import { healthJsonResponse } from './health.js'
 import {
   buildWorkspaceStatusResponse,
@@ -741,6 +742,7 @@ export function buildRouter(runtime: ServerRuntime): Router {
   registerEngineeringReportHostRoutes(router, runtime)
   registerEngineeringPluginRoutes(router, runtime)
   registerEngineeringCadRoutes(router, runtime)
+  registerLicensingAndVisionRoutes(router, runtime)
   return router
 }
 

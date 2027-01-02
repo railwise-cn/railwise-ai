@@ -201,4 +201,19 @@ describe('v0.7.4 local knowledge IPC schemas', () => {
       runtimeRequestPayloadSchema.parse({ path: '/v1/engineering/cad/apply', method: 'GET' })
     ).toThrow()
   })
+
+  it('allowlists all Wave B3 Open Core .rwlic licensing and RuiJian tunnel vision runtime routes', () => {
+    const allowed: Array<{ path: string; method: 'GET' | 'POST' | 'DELETE'; body?: string }> = [
+      { path: '/v1/licensing/status', method: 'GET' },
+      { path: '/v1/licensing/import', method: 'POST', body: '{}' },
+      { path: '/v1/licensing/current', method: 'DELETE' },
+      { path: '/v1/engineering/vision/tunnel-defects/inspect', method: 'POST', body: '{}' }
+    ]
+    for (const req of allowed) {
+      expect(runtimeRequestPayloadSchema.parse(req)).toMatchObject({ path: req.path, method: req.method })
+    }
+    expect(() =>
+      runtimeRequestPayloadSchema.parse({ path: '/v1/licensing/import', method: 'GET' })
+    ).toThrow()
+  })
 })
