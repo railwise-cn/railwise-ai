@@ -441,7 +441,7 @@ export function buildStandardPresetPlacements(
     nodes: [
       { nodeType: 'TB', x: -4, y: -4, widthM: 44, heightM: 28, label: projectName.slice(0, 26), note: '比例 1:200 · JGJ 120' },
       { nodeType: 'BM', x: 0.5, y: 20.5, label: 'BM-01', note: '基准点' },
-      { nodeType: 'BM', x: 34.5, y: 20.5, label: 'BM-02', note: '基准点' },
+      { nodeType: 'BM', x: 30.8, y: 20.5, label: 'BM-02', note: '基准点' },
       { nodeType: 'DBC', x: 8, y: 18.2, label: 'DBC-01' },
       { nodeType: 'DBC', x: 18, y: 18.2, label: 'DBC-02' },
       { nodeType: 'DBC', x: 28, y: 18.2, label: 'DBC-03' },

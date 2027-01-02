@@ -139,7 +139,7 @@ export function TunnelVisionDefectPanel({
       if (existing) {
         await runtimeRequest(`/v1/engineering/reports/host/${encodeURIComponent(existing.reportId)}/grounded-fields`, 'POST', {
           expectedRevision: existing.revision,
-          fields: inspection.reportFields
+          groundedFields: inspection.reportFields
         })
         reportId = existing.reportId
       } else {
