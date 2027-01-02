@@ -1305,35 +1305,51 @@ function buildSlopeSvg(
   swedishFs: number
 ): string {
   const W = 580
-  const svgH = 260
-  const pad = 42
-  const minX = -H * 0.6
-  const maxX = crestX + H * 1.4
+  const svgH = 270
+  const padX = 42
+  const padTop = 46
+  const padBottom = 34
+  const minX = Math.min(-H * 0.6, circle.centerX - H * 0.25)
+  const maxX = Math.max(crestX + H * 1.4, circle.centerX + H * 0.25)
   const minY = -H * 0.35
-  const maxY = H * 1.45
-  const sx = (x: number): number => pad + ((x - minX) / (maxX - minX)) * (W - 2 * pad)
-  const sy = (y: number): number => svgH - pad - ((y - minY) / (maxY - minY)) * (svgH - 2 * pad)
+  const maxY = Math.max(H * 1.35, circle.centerY + H * 0.14)
+  const sx = (x: number): number => padX + ((x - minX) / (maxX - minX)) * (W - 2 * padX)
+  const sy = (y: number): number => svgH - padBottom - ((y - minY) / (maxY - minY)) * (svgH - padTop - padBottom)
 
   // Sample arc points inside bounding ground
   const arcPts: string[] = []
+  let arcStart: { x: number; y: number } | null = null
+  let arcEnd: { x: number; y: number } | null = null
   for (let i = 0; i <= 60; i += 1) {
     const theta = (-0.95 + (1.9 * i) / 60) * (Math.PI / 2)
     const x = circle.centerX + circle.radiusM * Math.sin(theta)
     const y = circle.centerY - circle.radiusM * Math.cos(theta)
     if (y <= slopeSurfaceY(x, H, crestX) + 0.05 && x >= minX && x <= maxX) {
-      arcPts.push(`${arcPts.length === 0 ? 'M' : 'L'}${sx(x).toFixed(1)},${sy(y).toFixed(1)}`)
+      const px = sx(x)
+      const py = sy(y)
+      if (!arcStart) arcStart = { x: px, y: py }
+      arcEnd = { x: px, y: py }
+      arcPts.push(`${arcPts.length === 0 ? 'M' : 'L'}${px.toFixed(1)},${py.toFixed(1)}`)
     }
   }
 
   const groundPath = `M${sx(minX).toFixed(1)},${sy(0).toFixed(1)} L${sx(0).toFixed(1)},${sy(0).toFixed(1)} L${sx(crestX).toFixed(1)},${sy(H).toFixed(1)} L${sx(maxX).toFixed(1)},${sy(H).toFixed(1)}`
+  const cxPx = sx(circle.centerX)
+  const cyPx = Math.max(padTop + 2, sy(circle.centerY))
+  const radiusGuides =
+    arcStart && arcEnd
+      ? `<line x1="${cxPx.toFixed(1)}" y1="${cyPx.toFixed(1)}" x2="${arcStart.x.toFixed(1)}" y2="${arcStart.y.toFixed(1)}" stroke="#93c5fd" stroke-width="1" stroke-dasharray="3 3"/><line x1="${cxPx.toFixed(1)}" y1="${cyPx.toFixed(1)}" x2="${arcEnd.x.toFixed(1)}" y2="${arcEnd.y.toFixed(1)}" stroke="#93c5fd" stroke-width="1" stroke-dasharray="3 3"/>`
+      : ''
 
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${svgH}" width="${W}" height="${svgH}" role="img" aria-label="边坡条分法临界滑动面示意图">`,
     `<rect width="${W}" height="${svgH}" rx="8" fill="#ffffff"/>`,
     `<text x="16" y="22" font-family="system-ui, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a">边坡稳定条分法（简化 Bishop Fs=${bishopFs.toFixed(3)} · 瑞典条分 Fs=${swedishFs.toFixed(3)}）</text>`,
+    radiusGuides,
     `<path d="${groundPath}" fill="none" stroke="#0f172a" stroke-width="2.2"/>`,
     `<path d="${arcPts.join(' ')}" fill="none" stroke="#dc2626" stroke-width="2" stroke-dasharray="5 3"/>`,
-    `<circle cx="${sx(circle.centerX).toFixed(1)}" cy="${sy(circle.centerY).toFixed(1)}" r="3.5" fill="#2563eb"/>`,
+    `<circle cx="${cxPx.toFixed(1)}" cy="${cyPx.toFixed(1)}" r="3.5" fill="#2563eb"/>`,
+    `<text x="${(cxPx + 7).toFixed(1)}" y="${(cyPx + 3.5).toFixed(1)}" font-family="system-ui, sans-serif" font-size="10" font-weight="600" fill="#2563eb">O</text>`,
     `<text x="16" y="${svgH - 10}" font-family="system-ui, sans-serif" font-size="10.5" fill="#475569">坡高 H=${H.toFixed(1)} m · 滑弧圆心 (${circle.centerX.toFixed(1)}, ${circle.centerY.toFixed(1)}) · R=${circle.radiusM.toFixed(1)} m</text>`,
     `</svg>`
   ].join('')

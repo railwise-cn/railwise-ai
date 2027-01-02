@@ -180,5 +180,21 @@ describe('geotech-monitoring-mechanics (Wave A M6 deterministic geotechnical ker
     })
     expect(riskySlope.bishopFs).toBeLessThan(stableSlope.bishopFs)
     expect(riskySlope.passed).toBe(false)
+
+    // Ensure slip circle center dot NEVER overlaps the SVG title (y=22) across slope angles
+    for (const angle of [20, 35, 50, 60]) {
+      const res = solveSlopeStabilitySlices({
+        safetyGrade: 1,
+        slopeHeightM: 10,
+        slopeAngleDeg: angle,
+        unitWeightKnM3: 19.5,
+        cohesionKpa: 18,
+        frictionAngleDeg: 22,
+        porePressureRatioRu: 0.15
+      })
+      const cyMatch = res.svgChart.match(/<circle[^>]*cy="([0-9.]+)"/)
+      expect(cyMatch?.[1]).toBeTruthy()
+      expect(Number(cyMatch![1])).toBeGreaterThanOrEqual(42)
+    }
   })
 })
